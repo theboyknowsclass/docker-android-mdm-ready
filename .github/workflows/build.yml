@@ -60,6 +60,11 @@ jobs:
             mdm-emu:ready ids
           # and once with random values
           docker run --rm --device /dev/kvm --cap-add NET_ADMIN --sysctl net.ipv6.conf.all.disable_ipv6=0 mdm-emu:ready ids
+          # and once past the real-phone limits (opt-in)
+          docker run --rm --device /dev/kvm --cap-add NET_ADMIN --sysctl net.ipv6.conf.all.disable_ipv6=0 \
+            -e DEVICE_ALLOW_UNSAFE_IDS=1 -e DEVICE_SERIAL=UNSAFE-SERIAL_0123456789 \
+            -e "DEVICE_MODEL=Very Long Test Model Name (Unsafe) 0123456789 ABCDEFGHIJ" \
+            -e "DEVICE_BUILD_DISPLAY=UNSAFE.BUILD.DISPLAY.ID.LONGER.THAN.FORTY.CHARS" mdm-emu:ready ids
 
       - name: Scan a dense QR (version 23, 109 modules, like a real enrolment QR)
         run: |
