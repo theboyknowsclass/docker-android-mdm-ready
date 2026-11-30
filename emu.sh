@@ -28,6 +28,7 @@
 #   DEVICE_MODEL       Build.MODEL (ro.product*.model), default "Pixel 6" (the AVD is a pixel_6)
 #   DEVICE_MANUFACTURER  Build.MANUFACTURER and BRAND (ro.product*.manufacturer, *.brand lower case), default Google
 #   DEVICE_BUILD_DISPLAY  Build.DISPLAY (ro.build.display.id), 1-40 chars: letters, digits, space . _ -
+#   DEVICE_ALLOW_UNSAFE_IDS  1 = serial/model/manufacturer/display may be up to 91 chars (see README)
 #                      default <ro.build.id> (as on user builds); the stock value is 63 chars, which server
 #                      schemas that cap it at 40 reject
 #
@@ -104,7 +105,19 @@ pick_ids() {
     fi
     # 16 max: a DPC without an IMEI can report "S" + serial as its device id, and server schemas
     # can allow only 17 letters/digits there (T?[a-zA-Z0-9]{0,17}).
-    [[ $DEVICE_SERIAL =~ ^[A-Za-z0-9]{1,16}$ ]] || { log "DEVICE_SERIAL must be 1-16 letters/digits"; exit 2; }
+    # DEVICE_ALLOW_UNSAFE_IDS=1: let serial, model, manufacturer and display break the real-phone /
+    # server-schema limits above (e.g. to test that a server rejects them). Only what Android and
+    # this script can still carry is enforced: 91 characters (a system property value) and no
+    # characters that would break the kernel command line or the build.prop edit.
+    if [ "${DEVICE_ALLOW_UNSAFE_IDS:-0}" = 1 ]; then
+        ID_SERIAL_RE='^[A-Za-z0-9._-]{1,91}$'; ID_TEXT_RE='^[A-Za-z0-9 ._()+-]{1,91}$'; ID_MAX=91
+        ID_RULE="1-91 letters, digits, spaces or . _ - ( ) +"
+        log "WARNING: DEVICE_ALLOW_UNSAFE_IDS=1: serial/model/manufacturer/display may break real-phone and server-schema limits"
+    else
+        ID_SERIAL_RE='^[A-Za-z0-9]{1,16}$'; ID_TEXT_RE='^[A-Za-z0-9 ._-]{1,40}$'; ID_MAX=40
+        ID_RULE="1-40 letters, digits, spaces or . _ -"
+    fi
+    [[ $DEVICE_SERIAL =~ $ID_SERIAL_RE ]] || { log "DEVICE_SERIAL must be 1-16 letters/digits (or, with DEVICE_ALLOW_UNSAFE_IDS=1, 1-91 letters, digits or . _ -)"; exit 2; }
     [[ $DEVICE_IMEI =~ ^[0-9]{15}$ ]] || { log "DEVICE_IMEI must be 15 digits"; exit 2; }
     [[ $DEVICE_SSAID_KEY =~ ^[0-9A-Fa-f]{64}$ ]] || { log "DEVICE_SSAID_KEY must be 64 hex chars"; exit 2; }
     [[ $DEVICE_PHONE =~ ^\+?[0-9]{3,11}$ ]] || { log "DEVICE_PHONE must be 3-11 digits, optional + (the emulator ignores longer numbers)"; exit 2; }
@@ -113,10 +126,10 @@ pick_ids() {
     [[ $DEVICE_WIFI_MAC =~ ^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}$ ]] || { log "DEVICE_WIFI_MAC must be aa:bb:cc:dd:ee:ff"; exit 2; }
     DEVICE_MODEL=${DEVICE_MODEL:-Pixel 6}
     DEVICE_MANUFACTURER=${DEVICE_MANUFACTURER:-Google}
-    [[ $DEVICE_MODEL =~ ^[A-Za-z0-9\ ._-]{1,40}$ ]] || { log "DEVICE_MODEL must be 1-40 letters, digits, spaces or . _ -"; exit 2; }
-    [[ $DEVICE_MANUFACTURER =~ ^[A-Za-z0-9\ ._-]{1,40}$ ]] || { log "DEVICE_MANUFACTURER must be 1-40 letters, digits, spaces or . _ -"; exit 2; }
-    [ -z "${DEVICE_BUILD_DISPLAY:-}" ] || [[ $DEVICE_BUILD_DISPLAY =~ ^[A-Za-z0-9\ ._-]{1,40}$ ]] \
-        || { log "DEVICE_BUILD_DISPLAY must be 1-40 letters, digits, spaces or . _ -"; exit 2; }
+    [[ $DEVICE_MODEL =~ $ID_TEXT_RE ]] || { log "DEVICE_MODEL must be $ID_RULE"; exit 2; }
+    [[ $DEVICE_MANUFACTURER =~ $ID_TEXT_RE ]] || { log "DEVICE_MANUFACTURER must be $ID_RULE"; exit 2; }
+    [ -z "${DEVICE_BUILD_DISPLAY:-}" ] || [[ $DEVICE_BUILD_DISPLAY =~ $ID_TEXT_RE ]] \
+        || { log "DEVICE_BUILD_DISPLAY must be $ID_RULE"; exit 2; }
     DEVICE_SSAID_KEY=$(tr a-f A-F <<<"$DEVICE_SSAID_KEY")
     DEVICE_WIFI_MAC=$(tr A-F a-f <<<"$DEVICE_WIFI_MAC")
     export DEVICE_SERIAL DEVICE_IMEI DEVICE_SSAID_KEY DEVICE_PHONE DEVICE_IMSI DEVICE_ICCID DEVICE_WIFI_MAC DEVICE_BUILD_DISPLAY DEVICE_MODEL DEVICE_MANUFACTURER
@@ -320,7 +333,7 @@ set_build_props() {
     if [ -z "$want" ]; then
         want=$($A shell getprop ro.build.id | tr -d '\r')
     fi
-    [ ${#want} -le 40 ] || { log "build display id '$want' is longer than 40 characters"; exit 2; }
+    [ ${#want} -le "${ID_MAX:-40}" ] || { log "build display id '$want' is longer than ${ID_MAX:-40} characters"; exit 2; }
     DEVICE_BUILD_DISPLAY=$want
     export DEVICE_BUILD_DISPLAY
     brand=$(tr A-Z a-z <<<"$DEVICE_MANUFACTURER")
@@ -795,7 +808,7 @@ PY2
     check() { if [ "$2" = 1 ]; then log "$1 OK"; else log "$1 NOT applied"; ok=1; fi; }
     check serial "$([ "$serial" = "$DEVICE_SERIAL" ] && echo 1)"
     check wifi_mac "$([ "$mac" = "$DEVICE_WIFI_MAC" ] && echo 1)"
-    check build_display "$([ "$display" = "$DEVICE_BUILD_DISPLAY" ] && [ ${#display} -le 40 ] && echo 1)"
+    check build_display "$([ "$display" = "$DEVICE_BUILD_DISPLAY" ] && [ ${#display} -le "$ID_MAX" ] && echo 1)"
     check model "$([ "$model" = "$DEVICE_MODEL" ] && echo 1)"
     check manufacturer "$([ "$maker" = "$DEVICE_MANUFACTURER" ] && echo 1)"
     check imei "$([ "$imei" = "$DEVICE_IMEI" ] && echo 1)"

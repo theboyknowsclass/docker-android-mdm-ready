@@ -93,6 +93,7 @@ Each container start gets a new random identity, so every run enrols as a new de
 | `DEVICE_MODEL` | 1-40 letters, digits, spaces or `. _ -` (`Build.MODEL`) | `Pixel 6` (the AVD is a `pixel_6`) |
 | `DEVICE_MANUFACTURER` | same format (`Build.MANUFACTURER`; `Build.BRAND` is the lower-case form) | `Google` |
 | `DEVICE_BUILD_DISPLAY` | 1-40 letters, digits, spaces or `. _ -` (`Build.DISPLAY`, `ro.build.display.id`). The stock value is 63 characters, too long for schemas that cap it at 40 | `<ro.build.id>`, as on real user builds, e.g. `UE1A.230829.050` |
+| `DEVICE_ALLOW_UNSAFE_IDS` | `1` = serial, model, manufacturer and display may break the real-phone and server-schema limits above (e.g. to test that a server rejects them): serial up to 91 letters, digits or `. _ -`; the others up to 91 letters, digits, spaces or `. _ - ( ) +`. IMEI, IMSI, ICCID, phone, MAC and SSAID keep their formats (the patches need them) | `0` |
 
 On Android 8+ `ANDROID_ID` differs per app; Android derives it from `DEVICE_SSAID_KEY`, so the same key and the same app give the same `ANDROID_ID`.
 
