@@ -489,7 +489,8 @@ set -e
 S=/data/local/tmp/cacerts-add; T=/data/local/tmp/cacerts-merged; A=/apex/com.android.conscrypt/cacerts
 C=/system/etc/security/cacerts
 rm -rf $T; mkdir -p -m 700 $T
-cp $A/* $T/
+# Android 14+ keeps the system CAs in the conscrypt APEX; older images only in /system
+if [ -d $A ]; then cp $A/* $T/; else cp $C/* $T/; fi
 for f in $S/*; do
     h=${f##*/}; h=${h%%-*}; i=0
     # same subject hash as another cert: next free index (unless it is the same cert)
@@ -506,15 +507,17 @@ for p in 1 $(ls /proc | grep -E '^[0-9]+$'); do
     ns=$(readlink /proc/$p/ns/mnt 2>/dev/null) || continue
     case " $seen " in *" $ns "*) continue ;; esac
     seen="$seen $ns"
-    nsenter --mount=/proc/$p/ns/mnt -- mount --bind $C $A 2>/dev/null || true
+    [ -d $A ] && nsenter --mount=/proc/$p/ns/mnt -- mount --bind $C $A 2>/dev/null || true
 done
 echo "$(ls $A | wc -l) system CAs, bound in $(echo $seen | wc -w) mount namespaces"
 SH
     # check what an app started now would see: zygote's view of the APEX store
     local z
     z=$($A shell 'pidof zygote64 || pidof zygote' | tr -d '\r' | awk '{print $1}')
+    local store=/apex/com.android.conscrypt/cacerts
+    $A shell "test -d $store" >/dev/null 2>&1 || store=/system/etc/security/cacerts
     for h in $hashes; do
-        $A shell "nsenter --mount=/proc/$z/ns/mnt -- ls /apex/com.android.conscrypt/cacerts" 2>/dev/null \
+        $A shell "nsenter --mount=/proc/$z/ns/mnt -- ls $store" 2>/dev/null \
             | tr -d '\r' | grep -q "^$h\.[0-9]*$" || { log "trusted cert $h is not in the system CA store"; exit 2; }
     done
     log "trusted certs in the system CA store:$hashes"
