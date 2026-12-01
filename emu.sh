@@ -507,7 +507,9 @@ for p in 1 $(ls /proc | grep -E '^[0-9]+$'); do
     ns=$(readlink /proc/$p/ns/mnt 2>/dev/null) || continue
     case " $seen " in *" $ns "*) continue ;; esac
     seen="$seen $ns"
-    [ -d $A ] && nsenter --mount=/proc/$p/ns/mnt -- mount --bind $C $A 2>/dev/null || true
+    # the tmpfs exists only in this namespace, so other namespaces reach it through this shell's
+    # /proc/<pid>/root (a plain $C there is their own, unchanged directory)
+    [ -d $A ] && nsenter --mount=/proc/$p/ns/mnt -- mount --bind /proc/$$/root$C $A 2>/dev/null || true
 done
 echo "$(ls $A | wc -l) system CAs, bound in $(echo $seen | wc -w) mount namespaces"
 SH
@@ -518,7 +520,11 @@ SH
     $A shell "test -d $store" >/dev/null 2>&1 || store=/system/etc/security/cacerts
     for h in $hashes; do
         $A shell "nsenter --mount=/proc/$z/ns/mnt -- ls $store" 2>/dev/null \
-            | tr -d '\r' | grep -q "^$h\.[0-9]*$" || { log "trusted cert $h is not in the system CA store"; exit 2; }
+            | tr -d '\r' | grep -q "^$h\.[0-9]*$" || {
+                log "trusted cert $h is not in the system CA store (zygote pid ${z:-none})"
+                $A shell "nsenter --mount=/proc/$z/ns/mnt -- grep cacerts /proc/self/mountinfo; ls $store | wc -l" 2>&1 | tr -d '\r' | sed 's/^/  zygote: /'
+                exit 2
+            }
     done
     log "trusted certs in the system CA store:$hashes"
 }
