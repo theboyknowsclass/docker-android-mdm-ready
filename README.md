@@ -75,6 +75,7 @@ docker run --rm --device /dev/kvm --cap-add NET_ADMIN --sysctl net.ipv6.conf.all
 | `DPC_ROUNDS` | `20` | most screens `e2e` handles while finalizing (`work/out/final-<n>.png`); the run fails if the DPC is still in front after them |
 | `DPC_BUTTONS` | `NEXT`, `CONTINUE`, `Grant Permission`, `Allow`, `CONFIRM & <WORD>`, `ENROL`/`ENROLL`, `FINISH` (and other cases) | extra button labels tapped on the DPC's screens, as an extended regex |
 | `KEEP_RUNNING` | `0` | `1` = after `e2e` passes, keep the enrolled device running (`/tmp/device-ready`) instead of stopping |
+| `CA_CERTS_DIR` | `/work/ca-certs` | folder of CA certificates (`*.crt`, `*.pem`, `*.cer`, `*.der`; PEM or DER) added to Android's **system** CA store on every boot, before `/tmp/device-ready`, so apps that trust only system CAs accept servers they signed. Mount it read-only, e.g. `-v ./ca-certs:/work/ca-certs:ro`. Absent or empty = nothing changes |
 
 ### Device identity
 

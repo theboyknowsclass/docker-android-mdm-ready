@@ -457,7 +457,67 @@ start_emu() {
     fi
     root_up
     set_wifi_mac
+    inject_certs
     log "booted"
+}
+
+# CA_CERTS_DIR (default $WORK/ca-certs, e.g. -v ./ca-certs:/work/ca-certs:ro): every *.crt/*.pem/*.cer/*.der in it
+# is added to Android's SYSTEM CA store on every boot, so apps that trust only system CAs (no user CA
+# opt-in) accept servers signed by it. Android 14+ reads system CAs from the conscrypt APEX, which is
+# read-only: the store is copied to a tmpfs with the extra certs and bind-mounted over the APEX
+# directory in every mount namespace (zygote, so apps started later see it, and those already running).
+# No-op when the folder is absent or holds no certificates. Any failure is fatal.
+inject_certs() {
+    local dir=${CA_CERTS_DIR:-$WORK/ca-certs} f pem h n=0 stage=/tmp/cacerts-add hashes=""
+    [ -d "$dir" ] || return 0
+    rm -rf "$stage"; mkdir -p "$stage"
+    for f in "$dir"/*; do
+        [ -f "$f" ] || continue
+        case ${f,,} in *.crt | *.pem | *.cer | *.der) ;; *) continue ;; esac
+        pem=$(openssl x509 -in "$f" 2>/dev/null || openssl x509 -inform DER -in "$f" 2>/dev/null) \
+            || { log "CA_CERTS_DIR: $f is not an X.509 certificate"; exit 2; }
+        h=$(openssl x509 -noout -subject_hash_old <<<"$pem")
+        n=$((n + 1))
+        echo "$pem" > "$stage/$h-$n"
+        hashes="$hashes $h"
+    done
+    [ "$n" -gt 0 ] || return 0
+    $A shell 'rm -rf /data/local/tmp/cacerts-add' >/dev/null 2>&1
+    $A push "$stage" /data/local/tmp/cacerts-add >/dev/null 2>&1 || { log "cannot push the trusted certs"; exit 2; }
+    $A shell 'sh -s' <<'SH' | tr -d '\r' | while read -r l; do log "trusted certs: $l"; done
+set -e
+S=/data/local/tmp/cacerts-add; T=/data/local/tmp/cacerts-merged; A=/apex/com.android.conscrypt/cacerts
+C=/system/etc/security/cacerts
+rm -rf $T; mkdir -p -m 700 $T
+cp $A/* $T/
+for f in $S/*; do
+    h=${f##*/}; h=${h%%-*}; i=0
+    # same subject hash as another cert: next free index (unless it is the same cert)
+    while [ -e $T/$h.$i ] && ! cmp -s $f $T/$h.$i; do i=$((i + 1)); done
+    cp $f $T/$h.$i
+    echo "added $h.$i"
+done
+mount -t tmpfs tmpfs $C
+cp $T/* $C/
+chown root:root $C/*; chmod 644 $C/*; chcon u:object_r:system_file:s0 $C/*
+rm -rf $T $S
+seen=""
+for p in 1 $(ls /proc | grep -E '^[0-9]+$'); do
+    ns=$(readlink /proc/$p/ns/mnt 2>/dev/null) || continue
+    case " $seen " in *" $ns "*) continue ;; esac
+    seen="$seen $ns"
+    nsenter --mount=/proc/$p/ns/mnt -- mount --bind $C $A 2>/dev/null || true
+done
+echo "$(ls $A | wc -l) system CAs, bound in $(echo $seen | wc -w) mount namespaces"
+SH
+    # check what an app started now would see: zygote's view of the APEX store
+    local z
+    z=$($A shell 'pidof zygote64 || pidof zygote' | tr -d '\r' | awk '{print $1}')
+    for h in $hashes; do
+        $A shell "nsenter --mount=/proc/$z/ns/mnt -- ls /apex/com.android.conscrypt/cacerts" 2>/dev/null \
+            | tr -d '\r' | grep -q "^$h\.[0-9]*$" || { log "trusted cert $h is not in the system CA store"; exit 2; }
+    done
+    log "trusted certs in the system CA store:$hashes"
 }
 
 # A full emulator restart. adb reboot after disable-verity can crash the emulator (seen on CI runners).
