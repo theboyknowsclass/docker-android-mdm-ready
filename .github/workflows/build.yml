@@ -88,6 +88,40 @@ jobs:
           docker exec ready adb -s emulator-5554 shell service call iphonesubinfo 1 s16 root | grep -oE "'[^']*'" | tr -d "'.[:space:]" | grep -q 356938035643809
           docker rm -f ready
 
+      - name: CA_CERTS_DIR puts a CA in the system store (device-side TLS check, plus an untrusted control)
+        run: |
+          mkdir -p ca-work/ca-certs && cd ca-work
+          for n in ca other; do
+            openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=mdm-ready test $n CA" \
+              -addext basicConstraints=critical,CA:TRUE -keyout $n.key -out $n.crt 2>/dev/null
+          done
+          cp ca.crt ca-certs/
+          printf 'subjectAltName=IP:10.0.2.2\nbasicConstraints=CA:FALSE\n' > san.ext
+          for n in ca other; do
+            openssl req -newkey rsa:2048 -nodes -subj /CN=10.0.2.2 -keyout srv-$n.key -out srv-$n.csr 2>/dev/null
+            openssl x509 -req -in srv-$n.csr -CA $n.crt -CAkey $n.key -CAcreateserial -days 2 -extfile san.ext -out srv-$n.crt 2>/dev/null
+          done
+          chmod 644 *.key
+          cd ..
+          docker run -d --name ca --device /dev/kvm --cap-add NET_ADMIN --sysctl net.ipv6.conf.all.disable_ipv6=0 \
+            -v "$PWD/ca-work:/work" mdm-emu:ready start
+          for i in $(seq 1 60); do
+            docker exec ca test -f /tmp/device-ready && break
+            docker ps -q -f name=ca | grep -q . || { docker logs ca | tail -30; exit 1; }
+            sleep 10
+          done
+          docker logs ca 2>&1 | grep -E "trusted certs|ready" | tail -8
+          docker exec ca test -f /tmp/device-ready
+          docker exec -d ca openssl s_server -accept 8443 -cert /work/srv-ca.crt -key /work/srv-ca.key -www -quiet
+          docker exec -d ca openssl s_server -accept 8444 -cert /work/srv-other.crt -key /work/srv-other.key -www -quiet
+          sleep 3
+          docker exec ca adb -s emulator-5554 push /opt/mdmtest/tls.dex /data/local/tmp/tls.dex
+          tls() { docker exec ca adb -s emulator-5554 shell "CLASSPATH=/data/local/tmp/tls.dex app_process / TlsCheck https://10.0.2.2:$1/" | tr -d '\r'; }
+          ok=$(tls 8443); echo "test CA server:  $ok"
+          bad=$(tls 8444); echo "other CA server: $bad"
+          docker rm -f ca
+          [[ $ok == TRUSTED* ]] && [[ $bad == UNTRUSTED* ]]
+
       - name: Keep identity check output
         if: always()
         uses: actions/upload-artifact@v4
