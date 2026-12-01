@@ -66,7 +66,8 @@ docker run --rm --device /dev/kvm --cap-add NET_ADMIN --sysctl net.ipv6.conf.all
 | Name | Default | Purpose |
 |---|---|---|
 | `VIEW` | `0` | `1` = live view in a browser: add `-p 6080:6080`, then open http://localhost:6080/vnc.html?autoconnect=1 |
-| `CAM_SIZE` | `800` | QR size on the camera canvas |
+| `CAM_SIZES` | `1000 800 1200` | QR sizes on the camera canvas, tried in turn until one decodes (the emulator restarts between tries). 1000 reads dense version 20+ codes first time |
+| `CAM_SIZE` | unset | One fixed QR size; overrides `CAM_SIZES` |
 | `CAM_CANVAS` | `2000` | camera canvas size |
 | `CAM_XOFF` | `-447` | x offset (the emulator's image camera is rotated and off centre) |
 | `CAM_CANVAS_W` / `CAM_CANVAS_H` | `CAM_CANVAS` | camera canvas width / height separately |
