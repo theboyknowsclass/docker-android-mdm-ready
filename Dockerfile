@@ -35,7 +35,7 @@ COPY emu.sh /opt/mdmtest/emu.sh
 # Build the scanner APK, the Prov helper dex and Pad, and create the AVD.
 RUN set -eux; \
     cd /opt/mdmtest; \
-    python3 -c "import urllib.request; urllib.request.urlretrieve('https://repo1.maven.org/maven2/com/google/zxing/core/3.5.3/core-3.5.3.jar', 'zxing-qr.jar')"; \
+    for i in 1 2 3 4; do python3 -c "import urllib.request; urllib.request.urlretrieve('https://repo1.maven.org/maven2/com/google/zxing/core/3.5.3/core-3.5.3.jar', 'zxing-qr.jar')" && break; sleep 20; done; \
     echo "8d8064c1636fdaef7189dd9055c7d59950a8940a12f2293956446ec3c109fd82  zxing-qr.jar" | sha256sum -c -; \
     SDKM=$(ls -d /opt/android/cmdline-tools/*/bin | head -1); \
     [ "$UPDATE_EMULATOR" = 1 ] && yes | $SDKM/sdkmanager emulator || true; \

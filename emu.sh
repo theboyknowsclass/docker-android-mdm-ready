@@ -511,16 +511,18 @@ for p in 1 $(ls /proc | grep -E '^[0-9]+$'); do
     if e=$(nsenter --mount=/proc/$p/ns/mnt -- mount --bind $C $A 2>&1 </dev/null); then ok=$((ok + 1)); else err=${err:-"pid $p: $e"}; fi
 done
 echo "$(ls $A | wc -l) system CAs, bound in $ok of $(echo $seen | wc -w) mount namespaces"
-[ -z "$err" ] || echo "first bind error: $err"
+[ -z "$err" ] || echo "not bound where the APEX store is absent, e.g. $err"
 SH
     # check what an app started now would see: zygote's view of the APEX store
     local z
     z=$($A shell 'pidof zygote64 || pidof zygote' | tr -d '\r' | awk '{print $1}')
     local store=/apex/com.android.conscrypt/cacerts
     $A shell "test -d $store" >/dev/null 2>&1 || store=/system/etc/security/cacerts
+    # listed into a variable first: with pipefail, grep -q stopping early fails the pipe (SIGPIPE)
+    local listing
+    listing=$($A shell "nsenter --mount=/proc/$z/ns/mnt -- ls $store" 2>/dev/null | tr -d '\r')
     for h in $hashes; do
-        $A shell "nsenter --mount=/proc/$z/ns/mnt -- ls $store" 2>/dev/null \
-            | tr -d '\r' | grep -q "^$h\.[0-9]*$" || {
+        grep -q "^$h\.[0-9]*$" <<<"$listing" || {
                 log "trusted cert $h is not in the system CA store (zygote pid ${z:-none})"
                 $A shell "nsenter --mount=/proc/$z/ns/mnt -- grep cacerts /proc/self/mountinfo; ls $store | wc -l" 2>&1 | tr -d '\r' | sed 's/^/  zygote: /'
                 exit 2
