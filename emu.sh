@@ -502,16 +502,16 @@ mount -t tmpfs tmpfs $C
 cp $T/* $C/
 chown root:root $C/*; chmod 644 $C/*; chcon u:object_r:system_file:s0 $C/*
 rm -rf $T $S
-seen=""
+seen=""; ok=0; err=""
 for p in 1 $(ls /proc | grep -E '^[0-9]+$'); do
     ns=$(readlink /proc/$p/ns/mnt 2>/dev/null) || continue
     case " $seen " in *" $ns "*) continue ;; esac
     seen="$seen $ns"
-    # the tmpfs exists only in this namespace, so other namespaces reach it through this shell's
-    # /proc/<pid>/root (a plain $C there is their own, unchanged directory)
-    [ -d $A ] && nsenter --mount=/proc/$p/ns/mnt -- mount --bind /proc/$$/root$C $A 2>/dev/null || true
+    [ -d $A ] || continue
+    if e=$(nsenter -t $p -m -- mount --bind $C $A 2>&1 </dev/null); then ok=$((ok + 1)); else err=${err:-"pid $p: $e"}; fi
 done
-echo "$(ls $A | wc -l) system CAs, bound in $(echo $seen | wc -w) mount namespaces"
+echo "$(ls $A | wc -l) system CAs, bound in $ok of $(echo $seen | wc -w) mount namespaces"
+[ -z "$err" ] || echo "first bind error: $err"
 SH
     # check what an app started now would see: zygote's view of the APEX store
     local z
