@@ -508,7 +508,7 @@ for p in 1 $(ls /proc | grep -E '^[0-9]+$'); do
     case " $seen " in *" $ns "*) continue ;; esac
     seen="$seen $ns"
     [ -d $A ] || continue
-    if e=$(nsenter -t $p -m -- mount --bind $C $A 2>&1 </dev/null); then ok=$((ok + 1)); else err=${err:-"pid $p: $e"}; fi
+    if e=$(nsenter --mount=/proc/$p/ns/mnt -- mount --bind $C $A 2>&1 </dev/null); then ok=$((ok + 1)); else err=${err:-"pid $p: $e"}; fi
 done
 echo "$(ls $A | wc -l) system CAs, bound in $ok of $(echo $seen | wc -w) mount namespaces"
 [ -z "$err" ] || echo "first bind error: $err"
