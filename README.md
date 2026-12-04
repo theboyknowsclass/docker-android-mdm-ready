@@ -18,7 +18,7 @@ docker run --rm --device /dev/kvm --cap-add NET_ADMIN --sysctl net.ipv6.conf.all
 ```
 
 - Always pass `--cap-add NET_ADMIN --sysctl net.ipv6.conf.all.disable_ipv6=0` (no modem/SIM/IMEI without them; `ALLOW_NO_MODEM=1` overrides).
-- Wait for `docker exec <c> test -f /tmp/device-ready` before provisioning.
+- With `start`: wait for `docker exec <c> test -f /tmp/device-ready` before provisioning (`e2e` waits itself).
 - Output: `work/out/` (`decoded.json`, `logcat.txt`, `screen-N.png`, `fail.png`).
 - Several devices: one container + `work` folder each (~4 GB RAM each).
 - Other containers: `--network <name>`, use their names in the QR. `10.0.2.2` = this container.
@@ -27,7 +27,7 @@ docker run --rm --device /dev/kvm --cap-add NET_ADMIN --sysctl net.ipv6.conf.all
 
 | Tag | Moves? |
 |---|---|
-| `:android-<14\|15\|16>-<sha>` | no, pin this |
+| `:android-<version>-<sha>` | no, pin this (version 14, 15, 16) |
 | `:<sha>` | no, Android 14 |
 | `:android-<version>` | yes |
 | `:latest` | yes, Android 14 |
