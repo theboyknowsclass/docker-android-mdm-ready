@@ -478,6 +478,12 @@ start_emu() {
         exit 3
     fi
     root_up
+    # A light boot is followed by reset_device's restart, which loses the Wi-Fi MAC and the CA
+    # tmpfs anyway, so those (and the scanner install) wait for the boot that stays up.
+    if [ "${BOOT_LIGHT:-0}" = 1 ]; then
+        log "booted (light: reset follows)"
+        return 0
+    fi
     install_test_apps
     set_wifi_mac
     inject_certs
@@ -651,6 +657,7 @@ reset_device() {
     write_ssaid
     patch_guest_imei
     set_build_props
+    BOOT_LIGHT=0
     restart_emu
     # system_server can write its in-memory key back while the emulator is killed; one more go
     if ! ssaid_ok; then
@@ -931,6 +938,7 @@ PY
 # transaction numbers are tried for the IMSI if 8 does not answer).
 cmd_ids() {
     mkdir -p "$OUT"
+    BOOT_LIGHT=1
     start_emu
     reset_device
     sleep 15
@@ -991,6 +999,7 @@ cmd_e2e() {
     [ -f "$WORK/qr.png" ] || { log "need $WORK/qr.png"; exit 2; }
     mkdir -p "$OUT"
     [ -f "$WORK/qr.json" ] && read_dpc "$WORK/qr.json"
+    BOOT_LIGHT=1
     start_emu
     serve_agent
     reset_device
@@ -1013,6 +1022,7 @@ cmd_e2e_sw() {
     [ -f "$WORK/qr.json" ] || { log "need $WORK/qr.json (to know which DPC to expect)"; exit 2; }
     mkdir -p "$OUT"
     read_dpc "$WORK/qr.json"
+    BOOT_LIGHT=1
     start_emu
     serve_agent
     reset_device
@@ -1049,11 +1059,12 @@ case "$CMD" in
     scan) cmd_scan ;;
     ids) cmd_ids ;;
     start)
+        BOOT_LIGHT=1
         start_emu
         serve_agent
         # reset applies the guest IMEI and build props, restarts, and waits for the IMEI
         reset_device
-        log "running and ready (/tmp/device-ready); docker exec -it <container> adb shell"
+        log "running and ready after ${SECONDS} s (/tmp/device-ready); docker exec -it <container> adb shell"
         tail -f /tmp/emulator.log
         ;;
     *) echo "usage: emu.sh bake|bake-sw|bake-builtin|e2e|e2e-sw|scan|start|ids"; exit 2 ;;
