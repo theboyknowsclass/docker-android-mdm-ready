@@ -1,8 +1,8 @@
 #!/bin/bash
 # emu.sh: entrypoint of the docker-android-mdm-ready image.
 #
-#   bake      one-off, needs KVM: root the system image, disable GoogleSdkSetup (the stub that marks the
-#             emulator as already set up), install the scanner app and the Prov helper, reset.
+#   bake      one-off, needs KVM: disable verity, check the system changes take, drop /data. Each
+#             start redoes them on its fresh /data (one extra reboot): root, GoogleSdkSetup out, scanner app.
 #   bake-sw   one-off, needs KVM, image from Dockerfile.setupwizard: also install the Google Setup Wizard
 #             pulled from a phone (/opt/mdmtest/setupwizard).
 #   bake-builtin  bake + bake-sw in one go, for Dockerfile.builtin (no test scanner, Setup Wizard only)
@@ -463,6 +463,28 @@ start_emu() {
     log "booted"
 }
 
+# System changes (adb remount) live in an overlay on /data, which the image does not ship (drop_data).
+# On a fresh /data the first remount sets the overlay up and needs one reboot; after that, take
+# GoogleSdkSetup (the stub that marks the emulator as set up) out of priv-app and set the Setup Wizard
+# props. Once per container process; takes effect at reset_device's restart.
+ensure_system() {
+    [ -n "${SYSTEM_READY:-}" ] && return 0
+    SYSTEM_READY=1
+    if $A remount 2>&1 | grep -qi reboot; then
+        log "fresh /data: system overlay set up, rebooting once"
+        restart_emu
+        $A remount >/dev/null 2>&1
+    fi
+    $A shell touch /system_ext/.mdmtest-rw >/dev/null 2>&1 && $A shell rm /system_ext/.mdmtest-rw \
+        || { log "system is not writable after remount"; exit 3; }
+    # GoogleSdkSetup has to leave priv-app entirely (a renamed folder inside priv-app is still scanned).
+    $A shell 'mkdir -p /system_ext/mdmtest-disabled; for d in /system_ext/priv-app/GoogleSdkSetup /system_ext/priv-app/GoogleSdkSetup.disabled; do [ -d $d ] && mv $d /system_ext/mdmtest-disabled/; done'
+    $A shell 'for f in /system/build.prop /system_ext/etc/build.prop /product/etc/build.prop /vendor/build.prop /odm/etc/build.prop /vendor/odm/etc/build.prop; do if [ -f $f ] && grep -q "^ro.setupwizard.mode=" $f; then sed -i "s/^ro.setupwizard.mode=.*/ro.setupwizard.mode=OPTIONAL/" $f; fi; done'
+    # The emulator injects ro.test_harness=1 at boot (qemu-props), and the Setup Wizard finishes itself
+    # straight away in a test harness. Read-only props are first-set-wins and build.prop is read first.
+    $A shell 'f=/system_ext/etc/build.prop; grep -q "^ro.test_harness=" $f || echo "ro.test_harness=0" >> $f'
+}
+
 # The image ships no /data (see drop_data), so the scanner app and the Prov helper go in on each boot.
 install_test_apps() {
     [ -f "$MT/qrscan.apk" ] || return 0
@@ -474,22 +496,16 @@ install_test_apps() {
         || { log "cannot push prov.dex"; exit 3; }
 }
 
-# End of a bake: the image keeps only the system changes (small qcow2 overlays), not the emulator's
-# /data disk. /data is encrypted, so it does not compress (3.5 GB of the 3.75 GB bake layer on
-# Android 14), and booting from a fresh /data costs only seconds. The emulator recreates it on the
-# next boot, as on a new AVD; reset_device and install_test_apps set it up again.
-# /metadata (encryptionkey.img) stays: it holds the adb remount overlay state. Only the /data metadata
-# encryption key is removed from it (forget_data_key, while the emulator still runs), so the next boot
-# makes a new key and formats the fresh /data instead of failing to decrypt it.
-forget_data_key() {
-    $A shell 'ls -d /metadata/vold/metadata_encryption* 2>/dev/null; rm -rf /metadata/vold/metadata_encryption*; sync' | tr -d '\r' \
-        | sed 's/^/removed key dir: /'
-}
-
+# End of the bake: the image keeps the AVD with verity disabled, but not the emulator's /data disk
+# (/data and /metadata). /data is encrypted, so it does not compress (3.5 GB of the 3.75 GB bake layer
+# on Android 14). The emulator makes a new one on the next boot, as on a new AVD; ensure_system and
+# install_test_apps set it up again.
 drop_data() {
     local d="$ANDROID_AVD_HOME/$AVD.avd"
-    rm -f "$d"/userdata-qemu.img "$d"/userdata-qemu.img.qcow2 "$d"/cache.img "$d"/cache.img.qcow2
+    rm -f "$d"/userdata-qemu.img "$d"/userdata-qemu.img.qcow2 "$d"/encryptionkey.img "$d"/encryptionkey.img.qcow2 \
+        "$d"/cache.img "$d"/cache.img.qcow2
     rm -rf "$d"/*.lock "$d"/snapshots "$d"/tmpAdbCmds /tmp/android /tmp/_vendor_* /tmp/*.log
+    unset SYSTEM_READY
     log "dropped /data from the AVD: $(du -sh "$d" | cut -f1) left"
 }
 
@@ -587,6 +603,7 @@ serve_agent() {
 
 # Back to "never set up": settings and device policy state deleted, DPC uninstalled.
 reset_device() {
+    ensure_system
     log "reset to un-set-up"
     $A shell pm clear "$SETUPWIZARD" >/dev/null 2>&1
     # The emulator is killed straight after (no clean shutdown), so system_server gets no chance to
@@ -779,23 +796,11 @@ PY
 
 cmd_bake() {
     start_emu
-    log "disable verity, remount system"
+    log "disable verity"
     $A disable-verity
     restart_emu
-    $A remount || { log "remount failed"; exit 3; }
-    # GoogleSdkSetup has to leave priv-app entirely (a renamed folder inside priv-app is still scanned),
-    # and ro.setupwizard.mode=DISABLED makes Google's Setup Wizard skip itself.
-    $A shell 'mkdir -p /system_ext/mdmtest-disabled; for d in /system_ext/priv-app/GoogleSdkSetup /system_ext/priv-app/GoogleSdkSetup.disabled; do [ -d $d ] && mv $d /system_ext/mdmtest-disabled/; done; ls /system_ext/priv-app | grep -i setup'
-    $A shell 'for f in /system/build.prop /system_ext/etc/build.prop /product/etc/build.prop /vendor/build.prop /odm/etc/build.prop /vendor/odm/etc/build.prop; do if [ -f $f ] && grep -q "^ro.setupwizard.mode=" $f; then sed -i "s/^ro.setupwizard.mode=.*/ro.setupwizard.mode=OPTIONAL/" $f; echo "ro.setupwizard.mode=OPTIONAL in $f"; fi; done'
-    # The emulator injects ro.test_harness=1 at boot (qemu-props), and the Setup Wizard finishes itself
-    # straight away in a test harness. Read-only props are first-set-wins and build.prop is read first.
-    $A shell 'f=/system_ext/etc/build.prop; grep -q "^ro.test_harness=" $f || echo "ro.test_harness=0" >> $f'
-    if [ -f "$MT/qrscan.apk" ]; then
-        $A install -r -g "$MT/qrscan.apk"
-        $A push "$MT/prov.dex" /data/local/tmp/prov.dex
-    fi
+    # proves the remount and system changes work; a container start repeats them on its fresh /data
     reset_device
-    forget_data_key
     stop_emu
     drop_data
     log "bake done: docker commit this container"
@@ -844,7 +849,7 @@ for pkg in sorted(os.listdir(reqdir)):
 ET.ElementTree(root).write(out, encoding="utf-8", xml_declaration=True)
 PY
     start_emu
-    $A remount || { log "remount failed (was bake run on this image?)"; exit 3; }
+    ensure_system
     $A shell 'mkdir -p /system_ext/priv-app/MdmTestSetupWizard'
     $A push "$sw"/apk/*.apk /system_ext/priv-app/MdmTestSetupWizard/
     $A push /tmp/privapp-permissions-mdmtest-setupwizard.xml /system_ext/etc/permissions/
@@ -860,9 +865,7 @@ PY
     $A shell pm list packages -s | grep -q "$SETUPWIZARD" || { log "Setup Wizard not installed as a system app"; exit 3; }
     reset_device
     $A shell dumpsys activity activities | grep -m1 topResumedActivity
-    forget_data_key
     stop_emu
-    drop_data
     log "bake-sw done: docker commit this container"
 }
 
