@@ -27,12 +27,16 @@ docker run --rm --device /dev/kvm --cap-add NET_ADMIN --sysctl net.ipv6.conf.all
 
 | Tag | Moves? |
 |---|---|
-| `:android-<version>-<sha>` | no, pin this (version 14, 15, 16) |
+| `:android-<version>-X.Y.Z` | no, pin this (release, e.g. `android-14-1.0.0`; version 14, 15, 16) |
+| `:android-<version>-X.Y` | yes, with patch releases |
+| `:android-<version>-<sha>` | no, every main build |
 | `:<sha>` | no, Android 14 |
 | `:android-<version>` | yes |
 | `:latest` | yes, Android 14 |
 
 Also on Docker Hub: `docker.io/theboyknowsclass/docker-android-mdm-ready`.
+
+Releases follow SemVer: major = breaking run flags or env, minor = new features, patch = fixes. See [CHANGELOG.md](CHANGELOG.md).
 
 ## Commands
 
