@@ -249,7 +249,8 @@ PY2
 # Android checks each network with an HTTP probe (generate_204 on connectivitycheck.gstatic.com). With
 # no internet the Wi-Fi stays "not validated", and ManagedProvisioning then shows the Wi-Fi picker and
 # provisioning fails. Answer the probe from the container (10.0.2.2:8204), so the emulator needs no
-# internet. LOCAL_VALIDATION=0 keeps Android's own probe URLs.
+# internet. captive_portal_mode stays 1: mode 0 turns validation off and the probe never runs.
+# LOCAL_VALIDATION=0 keeps Android's own probe URLs.
 serve_204() {
     pgrep -f "mdmready-204" >/dev/null && return 0
     nohup python3 -c '
@@ -268,9 +269,7 @@ set_local_validation() {
     [ "${LOCAL_VALIDATION:-1}" = 1 ] || return 0
     serve_204
     local u=http://10.0.2.2:8204/generate_204
-    $A shell "settings put global captive_portal_http_url $u; settings put global captive_portal_https_url $u; settings put global captive_portal_fallback_url $u; settings put global captive_portal_other_fallback_urls $u; settings put global captive_portal_use_https 0; settings put global captive_portal_mode 0; settings put global private_dns_mode off" >/dev/null 2>&1
-    # newer NetworkStack builds can take the probe URLs from DeviceConfig instead of Settings
-    $A shell "for k in captive_portal_http_url captive_portal_https_url captive_portal_fallback_url captive_portal_other_http_urls captive_portal_other_https_urls; do device_config put connectivity \$k $u; done; device_config put connectivity captive_portal_use_https 0" >/dev/null 2>&1
+    $A shell "settings put global captive_portal_http_url $u; settings put global captive_portal_https_url $u; settings put global captive_portal_fallback_url $u; settings put global captive_portal_other_fallback_urls $u; settings put global captive_portal_use_https 0; settings put global captive_portal_mode 1; settings put global private_dns_mode off" >/dev/null 2>&1
 }
 
 set_wifi_mac() {
