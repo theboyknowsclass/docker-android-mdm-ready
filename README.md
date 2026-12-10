@@ -49,7 +49,8 @@ Also on Docker Hub: `docker.io/theboyknowsclass/docker-android-mdm-ready`.
 | Name | Default | Purpose |
 |---|---|---|
 | `VIEW` | `0` | `1` = browser view: `-p 6080:6080`, open http://localhost:6080/vnc.html?autoconnect=1 |
-| `CAM_SIZE` | `800` | QR size on the camera canvas |
+| `CAM_SIZES` | `1000 800 1200` | QR sizes tried in turn until one decodes (emulator restarts between tries) |
+| `CAM_SIZE` | unset | one fixed QR size; overrides `CAM_SIZES` |
 | `CAM_CANVAS` | `2000` | camera canvas size |
 | `CAM_XOFF` | `-447` | x offset |
 | `CAM_CANVAS_W` / `CAM_CANVAS_H` | `CAM_CANVAS` | canvas width / height |

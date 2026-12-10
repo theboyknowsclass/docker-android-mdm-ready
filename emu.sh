@@ -47,7 +47,11 @@ MT=${MT:-/opt/mdmtest}
 AVD=${AVD:-mdmtest}
 WORK=${WORK:-/work}
 OUT=$WORK/out
-CAM_SIZE=${CAM_SIZE:-800}
+# QR size on the camera picture, in pixels. Sizes tried in turn until one decodes: dense codes
+# (version 20+) need about 1000, smaller codes also read fine at 800. CAM_SIZE pins one size.
+CAM_SIZES=${CAM_SIZES:-1000 800 1200}
+[ -n "${CAM_SIZE:-}" ] && CAM_SIZES=$CAM_SIZE
+CAM_SIZE=${CAM_SIZES%% *}
 CAM_CANVAS=${CAM_CANVAS:-2000}
 CAM_CANVAS_W=${CAM_CANVAS_W:-$CAM_CANVAS}
 CAM_CANVAS_H=${CAM_CANVAS_H:-$CAM_CANVAS}
@@ -801,11 +805,29 @@ scan_qr() {
         echo
         echo "-----END CAMERA FRAME-----"
     fi
-    [ "$ok" = 1 ] || fail "scanner did not decode the QR in 90 s (camera picture: $OUT/camera-frame.png)"
+    if [ "$ok" != 1 ]; then
+        log "scanner did not decode the QR at CAM_SIZE=$CAM_SIZE in 90 s (camera picture: $OUT/camera-frame.png)"
+        return 1
+    fi
     $A shell "cat /data/data/$SCANNER/files/qr.txt > /data/local/tmp/qr.json"
     $A exec-out cat /data/local/tmp/qr.json > "$OUT/decoded.json"
     $A shell am force-stop $SCANNER
     log "decoded $(wc -c < "$OUT/decoded.json") bytes"
+}
+
+# scan_qr at each size in CAM_SIZES until one decodes; the emulator restarts to load the new picture.
+scan_qr_sizes() {
+    local n=0 size
+    for size in $CAM_SIZES; do
+        n=$((n + 1))
+        if [ "$n" -gt 1 ]; then
+            log "retrying with CAM_SIZE=$size"
+            CAM_SIZE=$size
+            restart_emu
+        fi
+        scan_qr && return 0
+    done
+    fail "scanner did not decode the QR at any of CAM_SIZES=\"$CAM_SIZES\" (camera picture: $OUT/camera-frame.png)"
 }
 
 # Scan only: boot with /work/qr.png on the camera, decode it, compare with /work/qr.json if present.
@@ -813,7 +835,7 @@ cmd_scan() {
     [ -f "$WORK/qr.png" ] || { log "need $WORK/qr.png"; exit 2; }
     mkdir -p "$OUT"
     start_emu
-    scan_qr
+    scan_qr_sizes
     check_decoded
     log "PASS: QR decoded"
     stop_emu
@@ -972,7 +994,7 @@ cmd_e2e() {
     start_emu
     serve_agent
     reset_device
-    scan_qr
+    scan_qr_sizes
     check_decoded
     read_dpc "$OUT/decoded.json"
     log "provision, expecting Device Owner $DPC"
