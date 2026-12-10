@@ -623,11 +623,9 @@ restart_emu() {
 stop_emu() {
     $A shell sync >/dev/null 2>&1
     $A emu kill >/dev/null 2>&1
-    # wait for qemu to exit (up to 5 s) instead of a fixed sleep, then make sure
-    for _ in $(seq 1 10); do pgrep -f qemu-system >/dev/null || break; sleep 0.5; done
+    sleep 5
     pkill -f qemu-system >/dev/null 2>&1
-    for _ in $(seq 1 10); do pgrep -f qemu-system >/dev/null || break; sleep 0.5; done
-    sleep 1
+    sleep 2
 }
 
 serve_agent() {
