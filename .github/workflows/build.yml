@@ -110,6 +110,21 @@ jobs:
           docker exec ready adb -s emulator-5554 shell service call iphonesubinfo 1 s16 root | grep -oE "'[^']*'" | tr -d "'.[:space:]" | grep -q 356938035643809
           # the bake's system changes survive the fresh /data: GoogleSdkSetup stays out of priv-app
           ! docker exec ready adb -s emulator-5554 shell ls /system_ext/priv-app | grep -i GoogleSdkSetup
+          # Wi-Fi is validated by the container's own generate_204 answer (no internet needed)
+          # cut the container off the internet (10.0.2.2 stays local), reconnect Wi-Fi: it must validate
+          # against the container's own generate_204 answer
+          docker network disconnect bridge ready
+          docker exec ready sh -c ': > /tmp/http204.log'
+          docker exec ready adb -s emulator-5554 shell 'svc wifi disable; sleep 3; svc wifi enable'
+          ok=0
+          for i in $(seq 1 30); do
+            docker exec ready adb -s emulator-5554 shell dumpsys connectivity | grep "WIFI CONNECTED" | grep -q IS_VALIDATED \
+              && docker exec ready grep -q "GET /generate_204" /tmp/http204.log && { ok=1; break; }
+            sleep 3
+          done
+          docker exec ready sh -c 'tail -3 /tmp/http204.log'
+          docker exec ready adb -s emulator-5554 shell dumpsys network_stack | grep -E "PROBE_|Validation" | cut -c1-200 | tail -6 || true
+          [ "$ok" = 1 ]
           docker rm -f ready
 
       - name: CA_CERTS_DIR puts a CA in the system store (device-side TLS check, plus an untrusted control)

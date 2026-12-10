@@ -252,6 +252,32 @@ PY2
 }
 
 # wlan0 MAC, set from root after each boot
+# Android checks each network with an HTTP probe (generate_204 on connectivitycheck.gstatic.com). With
+# no internet the Wi-Fi stays "not validated", and ManagedProvisioning then shows the Wi-Fi picker and
+# provisioning fails. Answer the probe from the container (10.0.2.2:8204), so the emulator needs no
+# internet. captive_portal_mode stays 1: mode 0 turns validation off and the probe never runs.
+# LOCAL_VALIDATION=0 keeps Android's own probe URLs.
+serve_204() {
+    pgrep -f "mdmready-204" >/dev/null && return 0
+    nohup python3 -c '
+import http.server
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(204)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+    do_HEAD = do_GET
+http.server.ThreadingHTTPServer(("0.0.0.0", 8204), H).serve_forever()
+' mdmready-204 > /tmp/http204.log 2>&1 &
+}
+
+set_local_validation() {
+    [ "${LOCAL_VALIDATION:-1}" = 1 ] || return 0
+    serve_204
+    local u=http://10.0.2.2:8204/generate_204
+    $A shell "settings put global captive_portal_http_url $u; settings put global captive_portal_https_url $u; settings put global captive_portal_fallback_url $u; settings put global captive_portal_other_fallback_urls $u; settings put global captive_portal_use_https 0; settings put global captive_portal_mode 1; settings put global private_dns_mode off" >/dev/null 2>&1
+}
+
 set_wifi_mac() {
     $A shell "svc wifi disable; sleep 2; ip link set wlan0 down; ip link set wlan0 address $DEVICE_WIFI_MAC; ip link set wlan0 up; svc wifi enable" >/dev/null 2>&1
     # Wi-Fi reconnects after the toggle; until wlan0 has an address and a route, connections from the
@@ -496,6 +522,8 @@ start_emu() {
         return 0
     fi
     install_test_apps
+    # before the Wi-Fi toggle in set_wifi_mac, so the network is checked again against the local probe
+    set_local_validation
     set_wifi_mac
     inject_certs
     log "booted"
@@ -1031,7 +1059,10 @@ cmd_e2e() {
     read_dpc "$OUT/decoded.json"
     log "provision, expecting Device Owner $DPC"
     $A logcat -c
-    $A shell 'CLASSPATH=/data/local/tmp/prov.dex app_process / Prov /data/local/tmp/qr.json' | grep -q 'result=0' || fail "provisioning intent refused"
+    local prov
+    prov=$($A shell "PROV_ALLOW_OFFLINE=${PROV_ALLOW_OFFLINE:-1} CLASSPATH=/data/local/tmp/prov.dex app_process / Prov /data/local/tmp/qr.json" | tr -d '\r')
+    log "provisioning intent: ${prov#*result=}"
+    grep -q 'result=0' <<<"$prov" || fail "provisioning intent refused"
     sleep 10
     tap_through 10 || fail "$DPC is not Device Owner"
     if [ "${FINALIZE:-1}" = 1 ]; then finalize_provisioning || fail "DPC setup did not finish"; fi
