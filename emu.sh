@@ -838,8 +838,15 @@ scan_qr() {
         log "scanner did not decode the QR at CAM_SIZE=$CAM_SIZE in 90 s (camera picture: $OUT/camera-frame.png)"
         return 1
     fi
-    $A shell "cat /data/data/$SCANNER/files/qr.txt > /data/local/tmp/qr.json"
-    $A exec-out cat /data/local/tmp/qr.json > "$OUT/decoded.json"
+    # files/qr.txt first; if it is gone, the logcat RESULT line. The activity can be recreated (seen on
+    # Android 16 right after boot) and its onCreate deletes the qr.txt the first one wrote.
+    $A exec-out "cat /data/data/$SCANNER/files/qr.txt 2>/dev/null" > "$OUT/decoded.json"
+    if [ ! -s "$OUT/decoded.json" ]; then
+        $A logcat -d -s QRSCAN | tr -d '\r' | sed -n 's/.*RESULT://p' | tail -1 | base64 -d > "$OUT/decoded.json" 2>/dev/null
+        [ -s "$OUT/decoded.json" ] || { log "scanner reported a result but neither qr.txt nor the RESULT line could be read"; return 1; }
+        log "decoded text taken from the logcat RESULT line"
+    fi
+    $A push "$OUT/decoded.json" /data/local/tmp/qr.json >/dev/null
     $A shell am force-stop $SCANNER
     log "decoded $(wc -c < "$OUT/decoded.json") bytes"
 }
