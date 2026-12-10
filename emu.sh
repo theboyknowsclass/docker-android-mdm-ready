@@ -457,9 +457,33 @@ start_emu() {
         exit 3
     fi
     root_up
+    install_test_apps
     set_wifi_mac
     inject_certs
     log "booted"
+}
+
+# The image ships no /data (see drop_data), so the scanner app and the Prov helper go in on each boot.
+install_test_apps() {
+    [ -f "$MT/qrscan.apk" ] || return 0
+    if ! $A shell pm list packages "$SCANNER" | grep -q "package:$SCANNER\$"; then
+        $A install -r -g "$MT/qrscan.apk" >/dev/null || { log "cannot install the scanner app"; exit 3; }
+        log "scanner app installed"
+    fi
+    $A shell test -f /data/local/tmp/prov.dex || $A push "$MT/prov.dex" /data/local/tmp/prov.dex >/dev/null \
+        || { log "cannot push prov.dex"; exit 3; }
+}
+
+# End of a bake: the image keeps only the system changes (small qcow2 overlays), not the emulator's
+# /data disk. /data is encrypted, so it does not compress (3.5 GB of the 3.75 GB bake layer on
+# Android 14), and booting from a fresh /data costs only seconds. The emulator recreates it on the
+# next boot, as on a new AVD; reset_device and install_test_apps set it up again.
+drop_data() {
+    local d="$ANDROID_AVD_HOME/$AVD.avd"
+    rm -f "$d"/userdata-qemu.img "$d"/userdata-qemu.img.qcow2 "$d"/encryptionkey.img "$d"/encryptionkey.img.qcow2 \
+        "$d"/cache.img "$d"/cache.img.qcow2
+    rm -rf "$d"/*.lock "$d"/snapshots "$d"/tmpAdbCmds /tmp/android /tmp/_vendor_* /tmp/*.log
+    log "dropped /data from the AVD: $(du -sh "$d" | cut -f1) left"
 }
 
 # CA_CERTS_DIR (default $WORK/ca-certs, e.g. -v ./ca-certs:/work/ca-certs:ro): every *.crt/*.pem/*.cer/*.der in it
@@ -765,6 +789,7 @@ cmd_bake() {
     fi
     reset_device
     stop_emu
+    drop_data
     log "bake done: docker commit this container"
 }
 
@@ -828,6 +853,7 @@ PY
     reset_device
     $A shell dumpsys activity activities | grep -m1 topResumedActivity
     stop_emu
+    drop_data
     log "bake-sw done: docker commit this container"
 }
 
