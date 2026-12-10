@@ -84,7 +84,17 @@ jobs:
           cp examples/qr-dense.png scan-work/qr.png
           cp examples/qr-dense.json scan-work/qr.json
           docker run --rm --device /dev/kvm --cap-add NET_ADMIN --sysctl net.ipv6.conf.all.disable_ipv6=0 \
-            -e FRAME_LOG=1 -v "$PWD/scan-work:/work" mdm-emu:ready scan
+            -e FRAME_LOG=1 -v "$PWD/scan-work:/work" mdm-emu:ready scan 2>&1 | tee scan.log
+          # the default size must read a dense code first time, with no retry
+          if grep -q "retrying with CAM_SIZE" scan.log; then echo "default CAM_SIZE needed a retry"; exit 1; fi
+          grep -q "PASS: QR decoded" scan.log
+
+      - name: Scan retries a larger size when the first one does not decode
+        run: |
+          docker run --rm --device /dev/kvm --cap-add NET_ADMIN --sysctl net.ipv6.conf.all.disable_ipv6=0 \
+            -e CAM_SIZES="300 1000" -v "$PWD/scan-work:/work" mdm-emu:ready scan 2>&1 | tee retry.log
+          grep -q "retrying with CAM_SIZE=1000" retry.log
+          grep -q "PASS: QR decoded" retry.log
 
       - name: start becomes ready (identity applied, IMEI reported)
         run: |
