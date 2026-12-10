@@ -169,20 +169,19 @@ ipv6_for_modem() {
 
 # A DPC that reads the IMEI before the modem has reported it falls back to another id (e.g. "S" +
 # serial) and may keep it for the life of its process. Wait until Android returns DEVICE_IMEI, then
-# write /tmp/device-ready, so tests can wait on it (docker exec <c> test -f /tmp/device-ready).
+# reset_device writes /tmp/device-ready once the reset has also passed its checks, so tests can wait
+# on it (docker exec <c> test -f /tmp/device-ready).
 wait_imei() {
     local i imei
     rm -f /tmp/device-ready
     if [ "${V6_OK:-0}" != 1 ]; then
         log "no modem, not waiting for the IMEI"
-        touch /tmp/device-ready
         return 0
     fi
     for ((i = 0; i < 60; i++)); do
         imei=$($A shell service call iphonesubinfo 1 s16 root 2>/dev/null | grep -oE "'[^']*'" | tr -d "'.[:space:]")
         if [ "$imei" = "$DEVICE_IMEI" ]; then
             log "IMEI reported: $imei"
-            touch /tmp/device-ready
             return 0
         fi
         sleep 2
@@ -650,9 +649,13 @@ serve_agent() {
 reset_device() {
     ensure_system
     log "reset to un-set-up"
+    rm -f /tmp/device-ready
     $A shell pm clear "$SETUPWIZARD" >/dev/null 2>&1
-    # The emulator is killed straight after (no clean shutdown), so system_server gets no chance to
-    # write its settings back. Stopping the framework first crashed the emulator on CI runners.
+    # The emulator is killed straight after (no clean shutdown). system_server can still write its
+    # in-memory settings back before it dies, so mark the device un-set-up in memory too; then a late
+    # write-back keeps device_provisioned=0 instead of forcing a second reset.
+    # Stopping the framework first crashed the emulator on CI runners.
+    $A shell 'settings put global device_provisioned 0; settings put secure user_setup_complete 0' >/dev/null 2>&1
     $A shell 'rm -f /data/system/users/0/settings_global.xml /data/system/users/0/settings_secure.xml /data/system/users/0/settings_system.xml /data/system/users/0/settings_ssaid.xml /data/system/device_policies.xml /data/system/device_policy_state.xml /data/system/device_owner_2.xml'
     write_ssaid
     patch_guest_imei
@@ -693,6 +696,7 @@ reset_device() {
         log "device still marked provisioned (was bake run?)"
         exit 3
     fi
+    case "$CMD" in bake*) ;; *) touch /tmp/device-ready ;; esac
 }
 
 # Reads the DPC component from a QR json file into DPC, in dumpsys form (package/full.class.Name).
