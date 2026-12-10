@@ -254,7 +254,14 @@ PY2
 # wlan0 MAC, set from root after each boot
 set_wifi_mac() {
     $A shell "svc wifi disable; sleep 2; ip link set wlan0 down; ip link set wlan0 address $DEVICE_WIFI_MAC; ip link set wlan0 up; svc wifi enable" >/dev/null 2>&1
-    sleep 3
+    # Wi-Fi reconnects after the toggle; until wlan0 has an address and a route, connections from the
+    # device fail (seen as the CA check dying on Android 15). Don't report ready before that.
+    local i
+    for ((i = 0; i < 30; i++)); do
+        $A shell 'ip -4 addr show wlan0 | grep -q "inet " && ip route get 10.0.2.2 >/dev/null 2>&1' >/dev/null 2>&1 && return 0
+        sleep 1
+    done
+    log "WARNING: Wi-Fi not reconnected 30 s after setting its MAC"
 }
 
 # Android 14 asks the guest radio HAL for the IMEI (DEVICE_IMEI), and the emulator's RIL libraries
