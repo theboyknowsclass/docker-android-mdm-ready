@@ -16,3 +16,7 @@ First versioned release. Android 14, 15 and 16 images.
 - Slim images: no `/data` in the image, about half the size (#10)
 - Faster start: early overlay, `EMU_CORES`, light first boot; ready only after the reset checks and Wi-Fi are back (#11, #13)
 - Base image pinned by digest; IMEI patch failures are fatal (#1)
+- Provisioning works without internet: Wi-Fi validated against the container (`LOCAL_VALIDATION`), `PROVISIONING_ALLOW_OFFLINE` for Android 14's role holder update (`PROV_ALLOW_OFFLINE`) (#14)
+- `emu.sh qr <png> [scan]`: put a QR on a running emulator; `start` without a QR boots with a blank camera (#17)
+- Removed the Setup Wizard variant (`bake-sw`, `bake-builtin`, `e2e-sw`); manual guide in docs/SETUP-WIZARD.md (#15)
+- SemVer releases and this changelog (#16)
