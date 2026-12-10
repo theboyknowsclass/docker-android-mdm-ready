@@ -283,12 +283,17 @@ set_wifi_mac() {
     $A shell "svc wifi disable; sleep 2; ip link set wlan0 down; ip link set wlan0 address $DEVICE_WIFI_MAC; ip link set wlan0 up; svc wifi enable" >/dev/null 2>&1
     # Wi-Fi reconnects after the toggle; until wlan0 has an address and a route, connections from the
     # device fail (seen as the CA check dying on Android 15). Don't report ready before that.
+    # Android 15 sometimes stays off the network after the toggle: ask it to connect again every 20 s.
     local i
-    for ((i = 0; i < 30; i++)); do
+    for ((i = 1; i <= 90; i++)); do
         $A shell 'ip -4 addr show wlan0 | grep -q "inet " && ip route get 10.0.2.2 >/dev/null 2>&1' >/dev/null 2>&1 && return 0
+        if (( i % 20 == 0 )); then
+            log "Wi-Fi not back after $i s, asking it to connect again"
+            $A shell 'svc wifi enable; cmd wifi connect-network AndroidWifi open' >/dev/null 2>&1
+        fi
         sleep 1
     done
-    log "WARNING: Wi-Fi not reconnected 30 s after setting its MAC"
+    log "WARNING: Wi-Fi not reconnected 90 s after setting its MAC"
 }
 
 # Android 14 asks the guest radio HAL for the IMEI (DEVICE_IMEI), and the emulator's RIL libraries
