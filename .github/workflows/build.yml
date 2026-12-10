@@ -143,6 +143,12 @@ jobs:
           tls() { docker exec ca adb -s emulator-5554 shell "CLASSPATH=/data/local/tmp/tls.dex app_process / TlsCheck https://10.0.2.2:$1/" | tr -d '\r'; }
           ok=$(tls 8443); echo "test CA server:  $ok"
           bad=$(tls 8444); echo "other CA server: $bad"
+          if ! [[ $ok == TRUSTED* && $bad == UNTRUSTED* ]]; then
+            # an empty answer means the check process died (seen as "Killed" on Android 15): show who killed it
+            docker exec ca adb -s emulator-5554 logcat -d -b main,system,events,crash 2>/dev/null \
+              | grep -iE "lowmemorykiller|lmkd|kill|app_process|TlsCheck|am_proc_died" | tail -40 || true
+            docker exec ca adb -s emulator-5554 shell "cat /proc/meminfo | head -5; dmesg 2>/dev/null | grep -iE 'oom|kill' | tail -10" || true
+          fi
           docker rm -f ca
           [[ $ok == TRUSTED* ]] && [[ $bad == UNTRUSTED* ]]
 
