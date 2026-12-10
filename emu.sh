@@ -1048,7 +1048,10 @@ cmd_e2e() {
     read_dpc "$OUT/decoded.json"
     log "provision, expecting Device Owner $DPC"
     $A logcat -c
-    $A shell 'CLASSPATH=/data/local/tmp/prov.dex app_process / Prov /data/local/tmp/qr.json' | grep -q 'result=0' || fail "provisioning intent refused"
+    local prov
+    prov=$($A shell "PROV_ALLOW_OFFLINE=${PROV_ALLOW_OFFLINE:-1} CLASSPATH=/data/local/tmp/prov.dex app_process / Prov /data/local/tmp/qr.json" | tr -d '\r')
+    log "provisioning intent: ${prov#*result=}"
+    grep -q 'result=0' <<<"$prov" || fail "provisioning intent refused"
     sleep 10
     tap_through 10 || fail "$DPC is not Device Owner"
     if [ "${FINALIZE:-1}" = 1 ]; then finalize_provisioning || fail "DPC setup did not finish"; fi
