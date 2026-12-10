@@ -392,7 +392,11 @@ wait_boot() {
 
 root_up() {
     $A root >/dev/null 2>&1
-    sleep 3
+    # adbd restarts as root; wait until it answers as root instead of a fixed sleep
+    for _ in $(seq 1 30); do
+        [ "$($A shell id -u 2>/dev/null | tr -d '\r')" = 0 ] && return 0
+        sleep 1
+    done
     timeout 60 $A wait-for-device
 }
 
@@ -619,9 +623,11 @@ restart_emu() {
 stop_emu() {
     $A shell sync >/dev/null 2>&1
     $A emu kill >/dev/null 2>&1
-    sleep 5
+    # wait for qemu to exit (up to 5 s) instead of a fixed sleep, then make sure
+    for _ in $(seq 1 10); do pgrep -f qemu-system >/dev/null || break; sleep 0.5; done
     pkill -f qemu-system >/dev/null 2>&1
-    sleep 2
+    for _ in $(seq 1 10); do pgrep -f qemu-system >/dev/null || break; sleep 0.5; done
+    sleep 1
 }
 
 serve_agent() {
