@@ -114,6 +114,7 @@ jobs:
           docker exec ready adb -s emulator-5554 shell settings get global captive_portal_http_url
           docker exec ready sh -c 'tail -5 /tmp/http204.log; pgrep -af mdmready-204' || true
           docker exec ready adb -s emulator-5554 shell dumpsys connectivity | grep -E "NetworkAgentInfo|VALIDATED" | cut -c1-400 | head -8 || true
+          docker exec ready adb -s emulator-5554 shell dumpsys network_stack 2>/dev/null | grep -iE "probe|http://|https://|generate_204" | cut -c1-300 | tail -25 || true
           docker exec ready grep -q "GET /generate_204" /tmp/http204.log
           docker exec ready adb -s emulator-5554 shell dumpsys connectivity | grep -E "WIFI.*VALIDATED|VALIDATED.*WIFI" | head -2 | grep -q .
           docker rm -f ready
