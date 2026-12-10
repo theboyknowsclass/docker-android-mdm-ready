@@ -108,6 +108,12 @@ jobs:
           done
           docker logs ready | tail -15
           docker exec ready test -f /tmp/device-ready
+          # no qr.png at start: push one now and have the scanner decode it from the running emulator
+          docker cp examples/qr-dense.png ready:/tmp/qr2.png
+          docker exec ready /opt/mdmtest/emu.sh qr /tmp/qr2.png scan | tee qr-push.log
+          docker exec ready test -f /tmp/qr-loaded
+          grep '^{' qr-push.log | tail -1 > qr-push.json
+          python3 -c "import json,sys; sys.exit(0 if json.load(open('qr-push.json')) == json.load(open('examples/qr-dense.json')) else 1)"
           docker exec ready adb -s emulator-5554 shell service call iphonesubinfo 1 s16 root | grep -oE "'[^']*'" | tr -d "'.[:space:]" | grep -q 356938035643809
           # the bake's system changes survive the fresh /data: GoogleSdkSetup stays out of priv-app
           ! docker exec ready adb -s emulator-5554 shell ls /system_ext/priv-app | grep -i GoogleSdkSetup
