@@ -432,8 +432,9 @@ start_emu() {
     # once per container start (restarts keep the identity); fills in whatever was not set
     [ "${IDS_PICKED:-0}" = 1 ] || { pick_ids; IDS_PICKED=1; }
     ipv6_for_modem
-    patch_imei
-    patch_sim
+    # The bake needs no modem identity, and patching there would commit copies of the emulator's
+    # qemu binaries (*.mdmr-orig) into the image's bake layer. Every later start patches them anyway.
+    case "$CMD" in bake*) ;; *) patch_imei; patch_sim ;; esac
     adb start-server >/dev/null 2>&1
     log "booting $AVD, back camera $cam"
     # Serial: -android-serialno aborts in emulator 37.2 (its own check regex is invalid), so it goes on

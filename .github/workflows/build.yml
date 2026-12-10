@@ -47,7 +47,19 @@ jobs:
       - name: Commit baked image
         run: |
           docker commit --change 'CMD ["e2e"]' bake mdm-emu:ready
+          docker diff bake | awk '$1 != "D" {print $2}' > bake-diff.txt
           docker rm bake
+
+      - name: Image size report (layers, and the biggest files the bake added)
+        run: |
+          docker image inspect mdm-emu:ready --format 'image size {{.Size}} bytes'
+          docker history --no-trunc --format '{{.Size}}\t{{.CreatedBy}}' mdm-emu:ready | cut -c1-160 | head -12
+          docker run --rm -v "$PWD/bake-diff.txt:/bake-diff.txt:ro" --entrypoint bash mdm-emu:ready -c '
+            while read -r p; do [ -f "$p" ] && [ ! -L "$p" ] && echo "$p"; done < /bake-diff.txt \
+              | xargs -d "\n" ls -ls --block-size=1M | sort -k6 -n -r | head -25 | awk "{print \$1\"M used, \"\$6\"M size  \"\$NF}"
+            echo "gzip size of the 6 biggest:"
+            while read -r p; do [ -f "$p" ] && [ ! -L "$p" ] && echo "$(stat -c %s "$p") $p"; done < /bake-diff.txt \
+              | sort -n -r | head -6 | while read -r _ f; do echo "$(( $(gzip -1 -c "$f" | wc -c) / 1048576 ))M gz  $f"; done'
 
       - name: Check device identity (blocks the push if any value does not take)
         run: |
