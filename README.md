@@ -60,6 +60,7 @@ Also on Docker Hub: `docker.io/theboyknowsclass/docker-android-mdm-ready`.
 | `DPC_BUTTONS` | common labels (NEXT, ALLOW, FINISH...) | extra DPC button labels (extended regex) |
 | `KEEP_RUNNING` | `0` | `1` = keep the device running after `e2e` passes |
 | `CA_CERTS_DIR` | `/work/ca-certs` | CA certs (`.crt/.pem/.cer/.der`) added to the **system** CA store on boot. e.g. `-v ./ca-certs:/work/ca-certs:ro` |
+| `LOCAL_VALIDATION` | `1` | Wi-Fi is validated against the container (`10.0.2.2:8204/generate_204`), so provisioning works with no internet. `0` = Android's own probe |
 
 ## Device identity
 

@@ -110,6 +110,9 @@ jobs:
           docker exec ready adb -s emulator-5554 shell service call iphonesubinfo 1 s16 root | grep -oE "'[^']*'" | tr -d "'.[:space:]" | grep -q 356938035643809
           # the bake's system changes survive the fresh /data: GoogleSdkSetup stays out of priv-app
           ! docker exec ready adb -s emulator-5554 shell ls /system_ext/priv-app | grep -i GoogleSdkSetup
+          # Wi-Fi is validated by the container's own generate_204 answer (no internet needed)
+          docker exec ready grep -q "GET /generate_204" /tmp/http204.log
+          docker exec ready adb -s emulator-5554 shell dumpsys connectivity | grep -E "WIFI.*VALIDATED|VALIDATED.*WIFI" | head -2 | grep -q .
           docker rm -f ready
 
       - name: CA_CERTS_DIR puts a CA in the system store (device-side TLS check, plus an untrusted control)
