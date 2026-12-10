@@ -34,6 +34,14 @@ public class Prov {
                 intent.putExtra(key, String.valueOf(value));
             }
         }
+        // Android 14 ManagedProvisioning first tries to update the device management role holder from
+        // Play. That fails without internet, behind a blocking proxy, or with HTTP 400 on the emulator,
+        // and without this extra provisioning then stops ("offline provisioning is not allowed").
+        // Default it to true unless the QR sets it; PROV_ALLOW_OFFLINE=0 leaves it out.
+        String offline = "android.app.extra.PROVISIONING_ALLOW_OFFLINE";
+        if (!json.has(offline) && !"0".equals(System.getenv("PROV_ALLOW_OFFLINE"))) {
+            intent.putExtra(offline, true);
+        }
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         Object am = Class.forName("android.app.ActivityManager").getMethod("getService").invoke(null);
         for (Method m : am.getClass().getMethods()) {
