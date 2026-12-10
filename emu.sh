@@ -11,8 +11,9 @@
 #   e2e-sw    reset, 6 taps on the Setup Wizard welcome screen, its own QR reader scans /work/qr.png,
 #             assert Device Owner. Exit 0 = pass.
 #   scan      boot, decode /work/qr.png with the test scanner, compare with /work/qr.json. Exit 0 = pass.
-#   start     boot the emulator with /work/qr.png on the camera, reset to un-set-up, wait until the
-#             device is ready (/tmp/device-ready) and keep running (docker exec ... adb shell).
+#   start     boot the emulator with /work/qr.png on the camera (blank without one), reset to un-set-up,
+#             wait until the device is ready (/tmp/device-ready) and keep running (docker exec ... adb shell).
+#   qr <png> [scan]  (docker exec, while start runs) put a QR on the camera; writes /tmp/qr-loaded.
 #   ids       boot, apply the device identity below and print what Android reports. Exit 0 = all took.
 #
 # Device identity (any command that boots): random per container start unless set.
@@ -448,6 +449,10 @@ start_emu() {
     local cam=emulated
     if [ -f "$WORK/qr.png" ]; then
         java -Djava.awt.headless=true -cp "$MT" Pad "$WORK/qr.png" /tmp/qrpad.png "$CAM_SIZE" "$CAM_CANVAS_W" "$CAM_CANVAS_H" "$CAM_XOFF" || exit 2
+        cam=imagefile:/tmp/qrpad.png
+    elif [ "$CMD" = start ]; then
+        # no QR yet: a blank picture on the camera, so `emu.sh qr <png>` can swap one in later
+        [ -f /tmp/qrpad.png ] || java -Djava.awt.headless=true -cp "$MT" Pad - /tmp/qrpad.png "$CAM_SIZE" "$CAM_CANVAS_W" "$CAM_CANVAS_H" "$CAM_XOFF" >/dev/null || exit 2
         cam=imagefile:/tmp/qrpad.png
     fi
     # once per container start (restarts keep the identity); fills in whatever was not set
@@ -1018,6 +1023,26 @@ PY2
     return $ok
 }
 
+# QR after boot: docker exec <c> /opt/mdmtest/emu.sh qr <png> [scan]. Puts the QR on the running
+# emulator's back camera (it re-reads the picture each time the camera opens), then writes
+# /tmp/qr-loaded. With "scan", the test scanner also decodes it (decoded text in $OUT/decoded.json).
+cmd_qr() {
+    local png=${1:-} mode=${2:-}
+    [ -f "$png" ] || { log "usage: emu.sh qr <png> [scan]  (a file inside the container, e.g. /work/qr2.png)"; exit 2; }
+    pgrep -f "camera-back imagefile:/tmp/qrpad.png" >/dev/null \
+        || { log "no emulator with the swappable camera: start the container with 'start' first"; exit 2; }
+    rm -f /tmp/qr-loaded
+    java -Djava.awt.headless=true -cp "$MT" Pad "$png" /tmp/qrpad.new.png "$CAM_SIZE" "$CAM_CANVAS_W" "$CAM_CANVAS_H" "$CAM_XOFF" >/dev/null || exit 2
+    mv -f /tmp/qrpad.new.png /tmp/qrpad.png
+    touch /tmp/qr-loaded
+    log "QR $png on the back camera (CAM_SIZE=$CAM_SIZE); /tmp/qr-loaded written"
+    if [ "$mode" = scan ]; then
+        mkdir -p "$OUT"
+        scan_qr || exit 1
+        cat "$OUT/decoded.json"; echo
+    fi
+}
+
 cmd_e2e() {
     [ -f "$WORK/qr.png" ] || { log "need $WORK/qr.png"; exit 2; }
     mkdir -p "$OUT"
@@ -1081,6 +1106,7 @@ case "$CMD" in
     e2e-sw) cmd_e2e_sw ;;
     scan) cmd_scan ;;
     ids) cmd_ids ;;
+    qr) cmd_qr "${2:-}" "${3:-}" ;;
     start)
         BOOT_LIGHT=1
         start_emu
@@ -1090,5 +1116,5 @@ case "$CMD" in
         log "running and ready after ${SECONDS} s (/tmp/device-ready); docker exec -it <container> adb shell"
         tail -f /tmp/emulator.log
         ;;
-    *) echo "usage: emu.sh bake|bake-sw|bake-builtin|e2e|e2e-sw|scan|start|ids"; exit 2 ;;
+    *) echo "usage: emu.sh bake|bake-sw|bake-builtin|e2e|e2e-sw|scan|start|ids|qr <png> [scan]"; exit 2 ;;
 esac
