@@ -169,20 +169,19 @@ ipv6_for_modem() {
 
 # A DPC that reads the IMEI before the modem has reported it falls back to another id (e.g. "S" +
 # serial) and may keep it for the life of its process. Wait until Android returns DEVICE_IMEI, then
-# write /tmp/device-ready, so tests can wait on it (docker exec <c> test -f /tmp/device-ready).
+# reset_device writes /tmp/device-ready once the reset has also passed its checks, so tests can wait
+# on it (docker exec <c> test -f /tmp/device-ready).
 wait_imei() {
     local i imei
     rm -f /tmp/device-ready
     if [ "${V6_OK:-0}" != 1 ]; then
         log "no modem, not waiting for the IMEI"
-        touch /tmp/device-ready
         return 0
     fi
     for ((i = 0; i < 60; i++)); do
         imei=$($A shell service call iphonesubinfo 1 s16 root 2>/dev/null | grep -oE "'[^']*'" | tr -d "'.[:space:]")
         if [ "$imei" = "$DEVICE_IMEI" ]; then
             log "IMEI reported: $imei"
-            touch /tmp/device-ready
             return 0
         fi
         sleep 2
@@ -255,7 +254,19 @@ PY2
 # wlan0 MAC, set from root after each boot
 set_wifi_mac() {
     $A shell "svc wifi disable; sleep 2; ip link set wlan0 down; ip link set wlan0 address $DEVICE_WIFI_MAC; ip link set wlan0 up; svc wifi enable" >/dev/null 2>&1
-    sleep 3
+    # Wi-Fi reconnects after the toggle; until wlan0 has an address and a route, connections from the
+    # device fail (seen as the CA check dying on Android 15). Don't report ready before that.
+    # Android 15 sometimes stays off the network after the toggle: ask it to connect again every 20 s.
+    local i
+    for ((i = 1; i <= 90; i++)); do
+        $A shell 'ip -4 addr show wlan0 | grep -q "inet " && ip route get 10.0.2.2 >/dev/null 2>&1' >/dev/null 2>&1 && return 0
+        if (( i % 20 == 0 )); then
+            log "Wi-Fi not back after $i s, asking it to connect again"
+            $A shell 'svc wifi enable; cmd wifi connect-network AndroidWifi open' >/dev/null 2>&1
+        fi
+        sleep 1
+    done
+    log "WARNING: Wi-Fi not reconnected 90 s after setting its MAC"
 }
 
 # Android 14 asks the guest radio HAL for the IMEI (DEVICE_IMEI), and the emulator's RIL libraries
@@ -478,6 +489,12 @@ start_emu() {
         exit 3
     fi
     root_up
+    # A light boot is followed by reset_device's restart, which loses the Wi-Fi MAC and the CA
+    # tmpfs anyway, so those (and the scanner install) wait for the boot that stays up.
+    if [ "${BOOT_LIGHT:-0}" = 1 ]; then
+        log "booted (light: reset follows)"
+        return 0
+    fi
     install_test_apps
     set_wifi_mac
     inject_certs
@@ -644,13 +661,18 @@ serve_agent() {
 reset_device() {
     ensure_system
     log "reset to un-set-up"
+    rm -f /tmp/device-ready
     $A shell pm clear "$SETUPWIZARD" >/dev/null 2>&1
-    # The emulator is killed straight after (no clean shutdown), so system_server gets no chance to
-    # write its settings back. Stopping the framework first crashed the emulator on CI runners.
+    # The emulator is killed straight after (no clean shutdown). system_server can still write its
+    # in-memory settings back before it dies, so mark the device un-set-up in memory too; then a late
+    # write-back keeps device_provisioned=0 instead of forcing a second reset.
+    # Stopping the framework first crashed the emulator on CI runners.
+    $A shell 'settings put global device_provisioned 0; settings put secure user_setup_complete 0' >/dev/null 2>&1
     $A shell 'rm -f /data/system/users/0/settings_global.xml /data/system/users/0/settings_secure.xml /data/system/users/0/settings_system.xml /data/system/users/0/settings_ssaid.xml /data/system/device_policies.xml /data/system/device_policy_state.xml /data/system/device_owner_2.xml'
     write_ssaid
     patch_guest_imei
     set_build_props
+    BOOT_LIGHT=0
     restart_emu
     # system_server can write its in-memory key back while the emulator is killed; one more go
     if ! ssaid_ok; then
@@ -686,6 +708,7 @@ reset_device() {
         log "device still marked provisioned (was bake run?)"
         exit 3
     fi
+    case "$CMD" in bake*) ;; *) touch /tmp/device-ready ;; esac
 }
 
 # Reads the DPC component from a QR json file into DPC, in dumpsys form (package/full.class.Name).
@@ -938,6 +961,7 @@ PY
 # transaction numbers are tried for the IMSI if 8 does not answer).
 cmd_ids() {
     mkdir -p "$OUT"
+    BOOT_LIGHT=1
     start_emu
     reset_device
     sleep 15
@@ -998,6 +1022,7 @@ cmd_e2e() {
     [ -f "$WORK/qr.png" ] || { log "need $WORK/qr.png"; exit 2; }
     mkdir -p "$OUT"
     [ -f "$WORK/qr.json" ] && read_dpc "$WORK/qr.json"
+    BOOT_LIGHT=1
     start_emu
     serve_agent
     reset_device
@@ -1020,6 +1045,7 @@ cmd_e2e_sw() {
     [ -f "$WORK/qr.json" ] || { log "need $WORK/qr.json (to know which DPC to expect)"; exit 2; }
     mkdir -p "$OUT"
     read_dpc "$WORK/qr.json"
+    BOOT_LIGHT=1
     start_emu
     serve_agent
     reset_device
@@ -1056,11 +1082,12 @@ case "$CMD" in
     scan) cmd_scan ;;
     ids) cmd_ids ;;
     start)
+        BOOT_LIGHT=1
         start_emu
         serve_agent
         # reset applies the guest IMEI and build props, restarts, and waits for the IMEI
         reset_device
-        log "running and ready (/tmp/device-ready); docker exec -it <container> adb shell"
+        log "running and ready after ${SECONDS} s (/tmp/device-ready); docker exec -it <container> adb shell"
         tail -f /tmp/emulator.log
         ;;
     *) echo "usage: emu.sh bake|bake-sw|bake-builtin|e2e|e2e-sw|scan|start|ids"; exit 2 ;;
