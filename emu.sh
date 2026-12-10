@@ -62,6 +62,8 @@ DPC=""
 VIEW=${VIEW:-0}
 EMU_DIR=${ANDROID_HOME:-/opt/android}/emulator
 MODEM_PORT=${MODEM_PORT:-39555}
+# virtual CPUs for the emulator: EMU_CORES, default 4 (fewer if the host has fewer)
+EMU_CORES=${EMU_CORES:-$(n=$(nproc 2>/dev/null || echo 2); [ "$n" -gt 4 ] && n=4; echo "$n")}
 # IMEIs built into the emulator's modem simulator; patch_imei swaps whichever is found
 IMEI_DEFAULTS="867400022047199 358240051111110"
 # SIM profile the modem simulator loads (IMSI, ICCID)
@@ -436,14 +438,25 @@ start_emu() {
     # qemu binaries (*.mdmr-orig) into the image's bake layer. Every later start patches them anyway.
     case "$CMD" in bake*) ;; *) patch_imei; patch_sim ;; esac
     adb start-server >/dev/null 2>&1
-    log "booting $AVD, back camera $cam"
+    # A fresh /data (new container) needs the system overlay set up and one reboot before system
+    # changes can be made (ensure_system); do that as soon as adb answers instead of after a full boot.
+    local fresh=0
+    case "$CMD" in bake*|scan) ;; *) [ -z "${SYSTEM_READY:-}" ] && [ ! -e "$ANDROID_AVD_HOME/$AVD.avd/userdata-qemu.img.qcow2" ] && fresh=1 ;; esac
+    log "booting $AVD, back camera $cam, $EMU_CORES cores"
     # Serial: -android-serialno aborts in emulator 37.2 (its own check regex is invalid), so it goes on
     # the kernel command line, which init reads before the emulator's bootconfig.
-    setsid nohup emulator -avd "$AVD" -writable-system $window -no-audio -no-boot-anim \
+    setsid nohup emulator -avd "$AVD" -writable-system $window -no-audio -no-boot-anim -cores "$EMU_CORES" \
         -no-snapshot-load -no-snapshot-save -gpu swiftshader_indirect -accel on \
         -camera-back "$cam" -phone-number "${DEVICE_PHONE#+}" -modem-simulator-port "$MODEM_PORT" \
         -qemu -append "androidboot.serialno=$DEVICE_SERIAL" \
         > /tmp/emulator.log 2>&1 < /dev/null &
+    if [ "$fresh" = 1 ] && early_overlay; then
+        SYSTEM_READY=early
+        log "fresh /data: system overlay set up during boot, rebooting once"
+        stop_emu
+        start_emu
+        return
+    fi
     if ! wait_boot; then
         tail -20 /tmp/emulator.log
         # the emulator segfaults now and then on CI runners; one more go
@@ -468,9 +481,11 @@ start_emu() {
 # GoogleSdkSetup (the stub that marks the emulator as set up) out of priv-app and set the Setup Wizard
 # props. Once per container process; takes effect at reset_device's restart.
 ensure_system() {
-    [ -n "${SYSTEM_READY:-}" ] && return 0
-    SYSTEM_READY=1
-    if $A remount 2>&1 | grep -qi reboot; then
+    [ "${SYSTEM_READY:-}" = 1 ] && return 0
+    if [ "${SYSTEM_READY:-}" = early ]; then
+        SYSTEM_READY=1
+        $A remount >/dev/null 2>&1
+    elif SYSTEM_READY=1 && $A remount 2>&1 | grep -qi reboot; then
         log "fresh /data: system overlay set up, rebooting once"
         restart_emu
         $A remount >/dev/null 2>&1
@@ -483,6 +498,22 @@ ensure_system() {
     # The emulator injects ro.test_harness=1 at boot (qemu-props), and the Setup Wizard finishes itself
     # straight away in a test harness. Read-only props are first-set-wins and build.prop is read first.
     $A shell 'f=/system_ext/etc/build.prop; grep -q "^ro.test_harness=" $f || echo "ro.test_harness=0" >> $f'
+}
+
+# adb remount as soon as adbd and /data are up; 0 = the overlay is set up and waits for a reboot.
+# Any other outcome falls back to ensure_system after the full boot.
+early_overlay() {
+    local out
+    timeout 180 $A wait-for-device || return 1
+    for _ in $(seq 1 40); do
+        $A root >/dev/null 2>&1
+        timeout 60 $A wait-for-device >/dev/null 2>&1
+        out=$($A remount 2>&1)
+        echo "$out" | grep -qi reboot && return 0
+        sleep 2
+    done
+    log "early remount did not set up the overlay: $(echo "$out" | tail -1)"
+    return 1
 }
 
 # The image ships no /data (see drop_data), so the scanner app and the Prov helper go in on each boot.
