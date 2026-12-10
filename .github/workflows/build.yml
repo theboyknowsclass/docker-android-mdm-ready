@@ -98,6 +98,8 @@ jobs:
           docker logs ready | tail -15
           docker exec ready test -f /tmp/device-ready
           docker exec ready adb -s emulator-5554 shell service call iphonesubinfo 1 s16 root | grep -oE "'[^']*'" | tr -d "'.[:space:]" | grep -q 356938035643809
+          # the bake's system changes survive the fresh /data: GoogleSdkSetup stays out of priv-app
+          ! docker exec ready adb -s emulator-5554 shell ls /system_ext/priv-app | grep -i GoogleSdkSetup
           docker rm -f ready
 
       - name: CA_CERTS_DIR puts a CA in the system store (device-side TLS check, plus an untrusted control)

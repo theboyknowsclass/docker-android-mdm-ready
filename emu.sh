@@ -478,10 +478,17 @@ install_test_apps() {
 # /data disk. /data is encrypted, so it does not compress (3.5 GB of the 3.75 GB bake layer on
 # Android 14), and booting from a fresh /data costs only seconds. The emulator recreates it on the
 # next boot, as on a new AVD; reset_device and install_test_apps set it up again.
+# /metadata (encryptionkey.img) stays: it holds the adb remount overlay state. Only the /data metadata
+# encryption key is removed from it (forget_data_key, while the emulator still runs), so the next boot
+# makes a new key and formats the fresh /data instead of failing to decrypt it.
+forget_data_key() {
+    $A shell 'ls -d /metadata/vold/metadata_encryption* 2>/dev/null; rm -rf /metadata/vold/metadata_encryption*; sync' | tr -d '\r' \
+        | sed 's/^/removed key dir: /'
+}
+
 drop_data() {
     local d="$ANDROID_AVD_HOME/$AVD.avd"
-    rm -f "$d"/userdata-qemu.img "$d"/userdata-qemu.img.qcow2 "$d"/encryptionkey.img "$d"/encryptionkey.img.qcow2 \
-        "$d"/cache.img "$d"/cache.img.qcow2
+    rm -f "$d"/userdata-qemu.img "$d"/userdata-qemu.img.qcow2 "$d"/cache.img "$d"/cache.img.qcow2
     rm -rf "$d"/*.lock "$d"/snapshots "$d"/tmpAdbCmds /tmp/android /tmp/_vendor_* /tmp/*.log
     log "dropped /data from the AVD: $(du -sh "$d" | cut -f1) left"
 }
@@ -788,6 +795,7 @@ cmd_bake() {
         $A push "$MT/prov.dex" /data/local/tmp/prov.dex
     fi
     reset_device
+    forget_data_key
     stop_emu
     drop_data
     log "bake done: docker commit this container"
@@ -852,6 +860,7 @@ PY
     $A shell pm list packages -s | grep -q "$SETUPWIZARD" || { log "Setup Wizard not installed as a system app"; exit 3; }
     reset_device
     $A shell dumpsys activity activities | grep -m1 topResumedActivity
+    forget_data_key
     stop_emu
     drop_data
     log "bake-sw done: docker commit this container"
