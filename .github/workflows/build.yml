@@ -3,6 +3,7 @@ name: build
 on:
   push:
     branches: [main]
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
   pull_request:
   workflow_dispatch:
 
@@ -107,6 +108,12 @@ jobs:
           done
           docker logs ready | tail -15
           docker exec ready test -f /tmp/device-ready
+          # no qr.png at start: push one now and have the scanner decode it from the running emulator
+          docker cp examples/qr-dense.png ready:/tmp/qr2.png
+          docker exec ready /opt/mdmtest/emu.sh qr /tmp/qr2.png scan | tee qr-push.log
+          docker exec ready test -f /tmp/qr-loaded
+          grep '^{' qr-push.log | tail -1 > qr-push.json
+          python3 -c "import json,sys; sys.exit(0 if json.load(open('qr-push.json')) == json.load(open('examples/qr-dense.json')) else 1)"
           docker exec ready adb -s emulator-5554 shell service call iphonesubinfo 1 s16 root | grep -oE "'[^']*'" | tr -d "'.[:space:]" | grep -q 356938035643809
           # the bake's system changes survive the fresh /data: GoogleSdkSetup stays out of priv-app
           ! docker exec ready adb -s emulator-5554 shell ls /system_ext/priv-app | grep -i GoogleSdkSetup
@@ -178,9 +185,17 @@ jobs:
 
       - name: Tags for this Android version
         run: |
-          T="android-${{ matrix.android }} android-${{ matrix.android }}-${GITHUB_SHA::7}"
-          # :latest and :<sha> stay Android 14, as before the version tags existed
-          [ "${{ matrix.android }}" = 14 ] && T="latest ${GITHUB_SHA::7} $T"
+          A=android-${{ matrix.android }}
+          if [[ $GITHUB_REF == refs/tags/v* ]]; then
+            # release vX.Y.Z: android-NN-X.Y.Z (fixed) and android-NN-X.Y (moves with patch releases)
+            V=${GITHUB_REF_NAME#v}
+            T="$A-$V $A-${V%.*}"
+          else
+            # every main build: moving android-NN plus android-NN-<sha>
+            T="$A $A-${GITHUB_SHA::7}"
+            # :latest and :<sha> stay Android 14, as before the version tags existed
+            [ "${{ matrix.android }}" = 14 ] && T="latest ${GITHUB_SHA::7} $T"
+          fi
           echo "TAGS=$T" >> "$GITHUB_ENV"
           echo "tags: $T"
 
@@ -207,3 +222,21 @@ jobs:
             docker tag mdm-emu:ready "$IMG:$t"
             docker push "$IMG:$t"
           done
+
+  release:
+    name: GitHub Release
+    needs: image
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - name: Create the release (notes = CHANGELOG section + merged PRs)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          V=${GITHUB_REF_NAME#v}
+          awk -v v="$V" '/^## /{p = ($2 == v)} p' CHANGELOG.md | tail -n +2 > notes.md
+          [ -s notes.md ] || { echo "CHANGELOG.md has no '## $V' section"; exit 1; }
+          gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes-file notes.md --generate-notes --verify-tag
