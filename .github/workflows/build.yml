@@ -3,6 +3,7 @@ name: build
 on:
   push:
     branches: [main]
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
   pull_request:
   workflow_dispatch:
 
@@ -178,9 +179,17 @@ jobs:
 
       - name: Tags for this Android version
         run: |
-          T="android-${{ matrix.android }} android-${{ matrix.android }}-${GITHUB_SHA::7}"
-          # :latest and :<sha> stay Android 14, as before the version tags existed
-          [ "${{ matrix.android }}" = 14 ] && T="latest ${GITHUB_SHA::7} $T"
+          A=android-${{ matrix.android }}
+          if [[ $GITHUB_REF == refs/tags/v* ]]; then
+            # release vX.Y.Z: android-NN-X.Y.Z (fixed) and android-NN-X.Y (moves with patch releases)
+            V=${GITHUB_REF_NAME#v}
+            T="$A-$V $A-${V%.*}"
+          else
+            # every main build: moving android-NN plus android-NN-<sha>
+            T="$A $A-${GITHUB_SHA::7}"
+            # :latest and :<sha> stay Android 14, as before the version tags existed
+            [ "${{ matrix.android }}" = 14 ] && T="latest ${GITHUB_SHA::7} $T"
+          fi
           echo "TAGS=$T" >> "$GITHUB_ENV"
           echo "tags: $T"
 
@@ -207,3 +216,21 @@ jobs:
             docker tag mdm-emu:ready "$IMG:$t"
             docker push "$IMG:$t"
           done
+
+  release:
+    name: GitHub Release
+    needs: image
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - name: Create the release (notes = CHANGELOG section + merged PRs)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          V=${GITHUB_REF_NAME#v}
+          awk -v v="$V" '/^## /{p = ($2 == v)} p' CHANGELOG.md | tail -n +2 > notes.md
+          [ -s notes.md ] || { echo "CHANGELOG.md has no '## $V' section"; exit 1; }
+          gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes-file notes.md --generate-notes --verify-tag
