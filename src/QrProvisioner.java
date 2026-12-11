@@ -42,6 +42,12 @@ public class QrProvisioner {
         if (!json.has(offline) && "1".equals(System.getenv("PROV_ALLOW_OFFLINE"))) {
             intent.putExtra(offline, true);
         }
+        // An unencrypted /data (the noenc image) makes provisioning stop with "This device doesn't allow
+        // encryption" unless the QR says to skip it; real QRs don't, so add it there (no-op on encrypted images).
+        String crypto = (String) Class.forName("android.os.SystemProperties").getMethod("get", String.class).invoke(null, "ro.crypto.state");
+        if (!"encrypted".equals(crypto) && !intent.hasExtra("android.app.extra.PROVISIONING_SKIP_ENCRYPTION")) {
+            intent.putExtra("android.app.extra.PROVISIONING_SKIP_ENCRYPTION", true);
+        }
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         Object am = Class.forName("android.app.ActivityManager").getMethod("getService").invoke(null);
         for (Method m : am.getClass().getMethods()) {

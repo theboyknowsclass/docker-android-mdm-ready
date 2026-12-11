@@ -39,6 +39,10 @@ Also on Docker Hub: `docker.io/theboyknowsclass/docker-android-mdm-ready`.
 
 Releases follow SemVer: major = breaking run flags or env, minor = new features, patch = fixes. See [CHANGELOG.md](CHANGELOG.md).
 
+## No-encryption images
+
+`android-<version>-noenc` and `android-<version>-noenc-<sha>` (branch `noenc`): unencrypted `/data` baked in, one boot, ready in ~30 s instead of 93-112 s. Not like a real phone: see [docs/NOENC.md](docs/NOENC.md) for the warnings before using them.
+
 ## Commands
 
 | Command | Does |

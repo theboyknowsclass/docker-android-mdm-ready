@@ -1,0 +1,27 @@
+# SPIKE: unencrypted /data, one emulator boot per container start.
+# Built on the image the main Dockerfile makes (BASE, e.g. mdm-spike:trim-base = PR #13 before its bake).
+#   docker build -f Dockerfile.noenc --build-arg BASE=mdm-spike:trim-base -t mdm-noenc:base .
+#   docker run --name mdm-noenc-bake --device /dev/kvm --cap-add NET_ADMIN --sysctl net.ipv6.conf.all.disable_ipv6=0 mdm-noenc:base bake-noenc
+#   docker commit mdm-noenc-bake mdm-noenc:14
+# The system image stays as the base image has it: the patched blocks (noenc/noenc_patch.py) go into the
+# AVD's system.img.qcow2 overlay (a few MB), which the emulator keeps with -writable-system.
+ARG BASE=mdm-spike:trim-base
+FROM ${BASE}
+COPY noenc/ /opt/mdmtest/noenc/
+COPY emu.sh /opt/mdmtest/emu.sh
+RUN set -eux; \
+    QI=/opt/android/emulator/qemu-img; D=$ANDROID_AVD_HOME/$AVD.avd; \
+    cp $SYSIMG_DIR/system.img /tmp/system.img; \
+    python3 /opt/mdmtest/noenc/noenc_patch.py /tmp/system.img; \
+    rm -f $D/system.img.qcow2; \
+    $QI create -q -f qcow2 -o backing_file=/tmp/system.img,backing_fmt=raw $D/system.img.qcow2; \
+    $QI rebase -f qcow2 -F raw -b $SYSIMG_DIR//system.img $D/system.img.qcow2 2>/dev/null || $QI rebase -f qcow2 -b $SYSIMG_DIR//system.img $D/system.img.qcow2; \
+    $QI info $D/system.img.qcow2; cp $D/system.img.qcow2 $D/system.img.qcow2.noenc; \
+    mkdir -p /opt/mdmtest/ril-orig; \
+    v=$(python3 /opt/mdmtest/noenc/lp.py /tmp/system.img | awk '$1=="vendor"{print $2}'); \
+    dd if=/tmp/system.img of=/tmp/vendor.img bs=1M iflag=skip_bytes,count_bytes skip=${v%%:*} count=${v##*:} status=none; \
+    debugfs -R "dump /lib64/libcuttlefish-ril-2.so /opt/mdmtest/ril-orig/ril2.so" /tmp/vendor.img; \
+    debugfs -R "dump /lib64/libril-modem-lib.so /opt/mdmtest/ril-orig/rilm.so" /tmp/vendor.img; \
+    ls -la /opt/mdmtest/ril-orig; \
+    rm -f /tmp/system.img /tmp/vendor.img; \
+    chmod 755 /opt/mdmtest/emu.sh
