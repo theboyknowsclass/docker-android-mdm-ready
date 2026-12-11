@@ -563,15 +563,16 @@ early_overlay() {
     return 1
 }
 
-# The image ships no /data (see drop_data), so the scanner app and the Prov helper go in on each boot.
+# The image ships no /data (see drop_data), so the scanner app and the QrProvisioner helper go in on each boot.
 install_test_apps() {
     [ -f "$MT/qrscan.apk" ] || return 0
     if ! $A shell pm list packages "$SCANNER" | grep -q "package:$SCANNER\$"; then
         $A install -r -g "$MT/qrscan.apk" >/dev/null || { log "cannot install the scanner app"; exit 3; }
         log "scanner app installed"
     fi
-    $A shell test -f /data/local/tmp/prov.dex || $A push "$MT/prov.dex" /data/local/tmp/prov.dex >/dev/null \
-        || { log "cannot push prov.dex"; exit 3; }
+    # prov.dex: the same dex under its old name, for callers of "app_process / Prov" (deprecated)
+    $A shell test -f /data/local/tmp/qr-provisioner.dex || { $A push "$MT/qr-provisioner.dex" /data/local/tmp/qr-provisioner.dex >/dev/null \
+        && $A shell cp /data/local/tmp/qr-provisioner.dex /data/local/tmp/prov.dex; } || { log "cannot push qr-provisioner.dex"; exit 3; }
 }
 
 # End of the bake: the image keeps the AVD with verity disabled, but not the emulator's /data disk
@@ -1000,7 +1001,7 @@ cmd_e2e() {
     log "provision, expecting Device Owner $DPC"
     $A logcat -c
     local prov
-    prov=$($A shell "PROV_ALLOW_OFFLINE=${PROV_ALLOW_OFFLINE:-1} CLASSPATH=/data/local/tmp/prov.dex app_process / Prov /data/local/tmp/qr.json" | tr -d '\r')
+    prov=$($A shell "PROV_ALLOW_OFFLINE=${PROV_ALLOW_OFFLINE:-1} CLASSPATH=/data/local/tmp/qr-provisioner.dex app_process / QrProvisioner /data/local/tmp/qr.json" | tr -d '\r')
     log "provisioning intent: ${prov#*result=}"
     grep -q 'result=0' <<<"$prov" || fail "provisioning intent refused"
     sleep 10

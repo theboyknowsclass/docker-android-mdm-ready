@@ -1,7 +1,7 @@
 # Ready-to-test Android emulator for QR (Device Owner) enrolment tests.
 #
 # Contents: Android 14/15/16 (build arg API) google_apis x86_64 AVD "mdmtest", the test QR scanner app, the provisioning
-# helper (Prov) and emu.sh, which boots the emulator with /work/qr.png as the back camera picture.
+# helper (QrProvisioner) and emu.sh, which boots the emulator with /work/qr.png as the back camera picture.
 #
 # The image build needs no KVM. Rooting the system image and disabling GoogleSdkSetup has to run
 # inside a booted emulator, so it is a one-off "bake" run followed by docker commit (see README.md).
@@ -32,7 +32,7 @@ ENV ANDROID_API=${API} \
 COPY src/ /opt/mdmtest/src/
 COPY emu.sh /opt/mdmtest/emu.sh
 
-# Build the scanner APK, the Prov helper dex and Pad, and create the AVD.
+# Build the scanner APK, the QrProvisioner dex and Pad, and create the AVD.
 RUN set -eux; \
     cd /opt/mdmtest; \
     for i in 1 2 3 4; do for m in https://repo1.maven.org/maven2 https://maven-central.storage-download.googleapis.com/maven2; do \
@@ -54,9 +54,9 @@ RUN set -eux; \
     keytool -genkeypair -keystore test.jks -storepass android -keypass android -alias test \
         -keyalg RSA -keysize 2048 -validity 10000 -dname CN=mdmtest; \
     $BT/apksigner sign --ks test.jks --ks-pass pass:android --out qrscan.apk aligned.apk; \
-    javac --release 11 -nowarn -cp $AJ -d pobj src/Prov.java; \
-    $BT/d8 --lib $AJ --min-api 30 --output pobj pobj/Prov.class; \
-    mv pobj/classes.dex prov.dex; \
+    javac --release 11 -nowarn -cp $AJ -d pobj src/QrProvisioner.java src/Prov.java; \
+    $BT/d8 --lib $AJ --min-api 30 --output pobj pobj/QrProvisioner.class pobj/Prov.class; \
+    mv pobj/classes.dex qr-provisioner.dex; cp qr-provisioner.dex prov.dex; \
     mkdir -p tobj; javac --release 11 -nowarn -cp $AJ -d tobj src/TlsCheck.java; \
     $BT/d8 --lib $AJ --min-api 30 --output tobj tobj/TlsCheck.class; \
     mv tobj/classes.dex tls.dex; rm -rf tobj; \

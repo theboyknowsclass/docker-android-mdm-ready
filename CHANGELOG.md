@@ -5,6 +5,8 @@ Release: add a `## X.Y.Z` section here, merge, then tag `vX.Y.Z` on main. CI pub
 
 ## Unreleased
 
+- The provisioning helper is now `QrProvisioner` (`src/QrProvisioner.java`, `/opt/mdmtest/qr-provisioner.dex`). `Prov` and `prov.dex` still work and are deprecated.
+
 ## 1.0.0
 
 First versioned release. Android 14, 15 and 16 images.
