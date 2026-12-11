@@ -68,7 +68,7 @@ Google's Setup Wizard QR reader (6 taps) is not built in; see [docs/SETUP-WIZARD
 | `DPC_BUTTONS` | common labels (NEXT, ALLOW, FINISH...) | extra DPC button labels (extended regex) |
 | `KEEP_RUNNING` | `0` | `1` = keep the device running after `e2e` passes |
 | `CA_CERTS_DIR` | `/work/ca-certs` | CA certs (`.crt/.pem/.cer/.der`) added to the **system** CA store on boot. e.g. `-v ./ca-certs:/work/ca-certs:ro` |
-| `PROV_ALLOW_OFFLINE` | `1` | QrProvisioner (the helper that starts provisioning from the decoded QR) adds `PROVISIONING_ALLOW_OFFLINE=true` to the provisioning intent (unless the QR sets it), so Android 14's role holder update from Play can fail without stopping provisioning. `0` = leave it out |
+| `PROV_ALLOW_OFFLINE` | `1` | QrProvisioner (the helper that starts provisioning from the decoded QR) adds `PROVISIONING_ALLOW_OFFLINE=true` to the provisioning intent (unless the QR sets it), so Android 14's role holder update from Play can fail without stopping provisioning. `0` = leave it out. Needed on these images: with a fresh `/data` and no Google account, Google Play services answers the update with "unrecoverable error" and provisioning stops. Older images with a baked `/data` only passed because Play services kept server flags from the bake that turned the update off |
 | `LOCAL_VALIDATION` | `1` | Wi-Fi is validated against the container (`10.0.2.2:8204/generate_204`), so provisioning works with no internet. `0` = Android's own probe |
 
 ## Device identity
