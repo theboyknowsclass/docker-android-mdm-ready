@@ -497,13 +497,28 @@ start_emu() {
     # A fresh /data (new container) needs the system overlay set up and one reboot before system
     # changes can be made (ensure_system); do that as soon as adb answers instead of after a full boot.
     local fresh=0
-    case "$CMD" in bake*|scan) ;; *) [ -z "${SYSTEM_READY:-}" ] && [ ! -e "$ANDROID_AVD_HOME/$AVD.avd/userdata-qemu.img.qcow2" ] && fresh=1 ;; esac
+    local -a noenc_args=()
+    if noenc; then
+        [ -n "${DEVICE_BUILD_DISPLAY:-}" ] || DEVICE_BUILD_DISPLAY=$(sed -n 's/^ro.build.id=//p' "$SYSIMG_DIR/build.prop")
+        export DEVICE_BUILD_DISPLAY
+        # SPIKE noenc: identity props from the bootconfig (the system_ext init hook sets them), and the
+        # per-container RIL libraries (IMEI) bind-mounted from /data/mdm once prep_data put them there
+        noenc_args=(-append-userspace-opt "androidboot.mdm.model=$DEVICE_MODEL"
+            -append-userspace-opt "androidboot.mdm.maker=$DEVICE_MANUFACTURER"
+            -append-userspace-opt "androidboot.mdm.brand=$(tr A-Z a-z <<<"$DEVICE_MANUFACTURER")"
+            -append-userspace-opt "androidboot.mdm.display=$DEVICE_BUILD_DISPLAY"
+            -append-userspace-opt "androidboot.mdm.ril=${NOENC_RIL:-0}"
+            -append-userspace-opt "androidboot.mdm.encrypted=${DEVICE_REPORT_ENCRYPTED:-0}")
+    else
+        case "$CMD" in bake*|scan) ;; *) [ -z "${SYSTEM_READY:-}" ] && [ ! -e "$ANDROID_AVD_HOME/$AVD.avd/userdata-qemu.img.qcow2" ] && fresh=1 ;; esac
+    fi
     log "booting $AVD, back camera $cam, $EMU_CORES cores"
     # Serial: -android-serialno aborts in emulator 37.2 (its own check regex is invalid), so it goes on
     # the kernel command line, which init reads before the emulator's bootconfig.
     setsid nohup emulator -avd "$AVD" -writable-system $window -no-audio -no-boot-anim -cores "$EMU_CORES" \
         -no-snapshot-load -no-snapshot-save -gpu swiftshader_indirect -accel on \
         -camera-back "$cam" -phone-number "${DEVICE_PHONE#+}" -modem-simulator-port "$MODEM_PORT" \
+        "${noenc_args[@]}" \
         -qemu -append "androidboot.serialno=$DEVICE_SERIAL" \
         > /tmp/emulator.log 2>&1 < /dev/null &
     if [ "$fresh" = 1 ] && early_overlay; then
@@ -583,8 +598,9 @@ install_test_apps() {
         $A install -r -g "$MT/qrscan.apk" >/dev/null || { log "cannot install the scanner app"; exit 3; }
         log "scanner app installed"
     fi
-    # prov.dex: the same dex under its old name, for callers of "app_process / Prov" (deprecated)
-    $A shell test -f /data/local/tmp/qr-provisioner.dex || { $A push "$MT/qr-provisioner.dex" /data/local/tmp/qr-provisioner.dex >/dev/null \
+    # always pushed (4 KB): a baked /data may hold an older one. prov.dex: the same dex under its old
+    # name, for callers of "app_process / Prov" (deprecated)
+    { $A push "$MT/qr-provisioner.dex" /data/local/tmp/qr-provisioner.dex >/dev/null \
         && $A shell cp /data/local/tmp/qr-provisioner.dex /data/local/tmp/prov.dex; } || { log "cannot push qr-provisioner.dex"; exit 3; }
 }
 
@@ -889,7 +905,7 @@ scan_qr_sizes() {
 cmd_scan() {
     [ -f "$WORK/qr.png" ] || { log "need $WORK/qr.png"; exit 2; }
     mkdir -p "$OUT"
-    start_emu
+    boot_ready 0
     scan_qr_sizes
     check_decoded
     log "PASS: QR decoded"
@@ -904,6 +920,159 @@ a, b = (json.load(open(p)) for p in sys.argv[1:3])
 sys.exit(0 if a == b else 1)
 PY
     log "decoded text matches qr.json"
+}
+
+# ---- SPIKE noenc: unencrypted /data baked into the image, one boot per container start ----
+# Dockerfile.noenc patched the system image (overlay system.img.qcow2): /data unencrypted, identity
+# props unset in build.prop and set from the bootconfig by an init hook in system_ext, which also
+# bind-mounts /data/mdm/ril2.so + rilm.so over the vendor RIL libraries when androidboot.mdm.ril=1.
+NOENC_DATA=$ANDROID_AVD_HOME/$AVD.avd/userdata-baked.qcow2
+noenc() { [ -f "$MT/noenc/noenc_patch.py" ]; }
+
+# Per container, before the only boot: the baked /data unpacked to the emulator's userdata image, with
+# this container's SSAID key and IMEI-patched RIL libraries written into it offline (debugfs).
+prep_data() {
+    local d=$ANDROID_AVD_HOME/$AVD.avd QI=$EMU_DIR/qemu-img t=/tmp/noenc s out
+    s=$(date +%s%3N)
+    rm -rf "$t" "$d"/userdata-qemu.img.qcow2 "$d"/*.lock
+    mkdir -p "$t"
+    $QI convert -O raw "$NOENC_DATA" "$d/userdata-qemu.img" || { log "cannot unpack the baked /data"; exit 3; }
+    # an empty overlay as the emulator expects; with /data present it keeps the patched system overlay
+    $QI create -q -f qcow2 -o backing_file=userdata-qemu.img,backing_fmt=raw "$d/userdata-qemu.img.qcow2"
+    # Android 16's vendor has no RIL library with a built-in IMEI (the modem's, patched in qemu, is used)
+    local ril=0
+    if [ -f "$MT/ril-orig/rilm.so" ]; then
+        ril=1
+        out="ril2: $(python3 "$MT/noenc/ril_imei.py" "$MT/ril-orig/ril2.so" "$t/ril2.so" "$DEVICE_IMEI") rilm: $(python3 "$MT/noenc/ril_imei.py" "$MT/ril-orig/rilm.so" "$t/rilm.so" "$DEVICE_IMEI")" \
+            || { log "RIL IMEI patch failed"; exit 2; }
+    else
+        out="none in this image (modem IMEI)"
+    fi
+    printf 'u:object_r:vendor_file:s0\0' > "$t/ctx_vendor"
+    printf 'u:object_r:system_data_file:s0\0' > "$t/ctx_sys"
+    cat > "$t/ssaid.xml" <<EOF
+<?xml version='1.0' encoding='utf-8' standalone='yes' ?>
+<settings version="-1">
+<setting id="0" name="userkey" value="$DEVICE_SSAID_KEY" package="android" defaultValue="$DEVICE_SSAID_KEY" defaultSysSet="false" />
+</settings>
+EOF
+    local x=/system/users/0/settings_ssaid.xml
+    cat > "$t/cmds" <<EOF
+rm $x
+write $t/ssaid.xml $x
+sif $x mode 0100600
+sif $x uid 1000
+sif $x gid 1000
+ea_set -f $t/ctx_sys $x security.selinux
+EOF
+    [ "$ril" = 1 ] && cat >> "$t/cmds" <<EOF
+rm /mdm/ril2.so
+rm /mdm/rilm.so
+write $t/ril2.so /mdm/ril2.so
+write $t/rilm.so /mdm/rilm.so
+sif /mdm/ril2.so mode 0100644
+sif /mdm/rilm.so mode 0100644
+ea_set -f $t/ctx_vendor /mdm/ril2.so security.selinux
+ea_set -f $t/ctx_vendor /mdm/rilm.so security.selinux
+EOF
+    debugfs -w -f "$t/cmds" "$d/userdata-qemu.img" > "$t/debugfs.log" 2>&1
+    debugfs -R "cat $x" "$d/userdata-qemu.img" 2>/dev/null | grep -q "$DEVICE_SSAID_KEY" \
+        && { [ "$ril" = 0 ] || debugfs -R "stat /mdm/rilm.so" "$d/userdata-qemu.img" 2>/dev/null | grep -q 'vendor_file'; } \
+        || { cat "$t/debugfs.log"; log "offline /data edit failed"; exit 3; }
+    NOENC_RIL=$ril
+    log "per-container /data ready in $(( $(date +%s%3N) - s )) ms (IMEI in RIL libs: $out)"
+}
+
+# One-off bake (needs KVM): first boot on a fresh /data, test apps in, GoogleSdkSetup disabled, settings
+# reset to "never set up", second boot to check, clean power-off, /data kept as one compact qcow2.
+cmd_bake_noenc() {
+    local d=$ANDROID_AVD_HOME/$AVD.avd QI=$EMU_DIR/qemu-img p f
+    rm -f "$d"/userdata-qemu.img* "$d"/encryptionkey.img* "$d"/cache.img* "$NOENC_DATA"
+    NOENC_RIL=0
+    # The emulator rebuilds every disk overlay (system.img.qcow2 too) when it creates a new /data. Let it
+    # create the AVD's disks, stop it within 2 s (the guest has not written them yet), then put the
+    # patched system overlay back: with /data present it keeps it.
+    setsid nohup emulator -avd "$AVD" -writable-system -no-window -no-audio -no-snapshot-load -no-snapshot-save \
+        -gpu swiftshader_indirect -accel on > /tmp/emulator-init.log 2>&1 < /dev/null &
+    for _ in $(seq 1 60); do [ -f "$d/userdata-qemu.img.qcow2" ] && [ -f "$d/system.img.qcow2" ] && break; sleep 0.5; done
+    sleep 2
+    pkill -f '[q]emu-system'; sleep 2
+    cp "$d/system.img.qcow2.noenc" "$d/system.img.qcow2"
+    log "AVD disks made; data overlays: $(du -ch "$d"/userdata-qemu.img.qcow2 "$d"/encryptionkey.img.qcow2 | tail -1 | cut -f1)"
+    start_emu
+    $A shell pm disable com.google.android.googlesdksetup || { log "cannot disable GoogleSdkSetup"; exit 3; }
+    $A shell mkdir -p /data/mdm
+    $A shell 'rm -f /data/system/users/0/settings_global.xml /data/system/users/0/settings_secure.xml /data/system/users/0/settings_system.xml /data/system/users/0/settings_ssaid.xml /data/system/device_policies.xml /data/system/device_policy_state.xml /data/system/device_owner_2.xml; sync'
+    stop_emu
+    start_emu
+    p=$($A shell settings get global device_provisioned | tr -d '\r')
+    log "after reset: device_provisioned=$p crypto=$($A shell getprop ro.crypto.state | tr -d '\r') model=$($A shell getprop ro.product.model | tr -d '\r')"
+    [ "$p" = 0 ] || { log "device still marked provisioned"; exit 3; }
+    # the baked /data must hold the AndroidWifi network, or provisioning stops at its network picker
+    wait_wifi
+    $A shell cmd wifi list-networks | grep -q AndroidWifi || { log "no AndroidWifi network to bake in"; exit 3; }
+    $A shell sync
+    $A shell reboot -p >/dev/null 2>&1
+    for _ in $(seq 1 60); do pgrep -f '[q]emu-system' >/dev/null || break; sleep 1; done
+    pkill -f '[q]emu-system'; sleep 1
+    # Android powers off without unmounting /data cleanly: replay its journal now, or the replay at the
+    # next mount would undo prep_data's offline edits to the same blocks (settings_ssaid.xml)
+    $QI convert -O raw "$d/userdata-qemu.img.qcow2" /tmp/userdata.raw || { log "cannot read /data"; exit 3; }
+    e2fsck -fy /tmp/userdata.raw > /tmp/e2fsck.out 2>&1
+    [ $? -le 1 ] || { cat /tmp/e2fsck.out; log "e2fsck failed on the baked /data"; exit 3; }
+    log "baked /data checked: $(tail -1 /tmp/e2fsck.out)"
+    $QI convert -O qcow2 /tmp/userdata.raw "$NOENC_DATA" || { log "cannot keep /data"; exit 3; }
+    rm -f /tmp/userdata.raw /tmp/e2fsck.out "$d"/userdata-qemu.img "$d"/userdata-qemu.img.qcow2
+    rm -rf "$d"/*.lock "$d"/snapshots "$d"/tmpAdbCmds /tmp/android /tmp/_vendor_* /tmp/*.log
+    log "bake-noenc done: /data $(du -h "$NOENC_DATA" | cut -f1) in $NOENC_DATA; docker commit this container"
+}
+
+noenc_ready() { noenc && [ -f "$NOENC_DATA" ]; }
+
+# A booted, never-set-up device with this container's identity. noenc: unpack the baked /data and boot
+# once; otherwise the light boot + reset_device (remount, identity, restart) as before.
+# $1 = 0: no reset / IMEI wait (scan only needs the camera).
+boot_ready() {
+    if ! noenc_ready; then
+        [ "${1:-1}" = 0 ] && { start_emu; return; }
+        BOOT_LIGHT=1
+        start_emu
+        serve_agent
+        reset_device
+        return
+    fi
+    BOOT_LIGHT=0
+    pick_ids
+    IDS_PICKED=1
+    prep_data
+    start_emu
+    serve_agent
+    [ "${1:-1}" = 0 ] && return
+    local p
+    p=$($A shell settings get global device_provisioned | tr -d '\r')
+    log "device_provisioned=$p crypto=$($A shell getprop ro.crypto.state | tr -d '\r')"
+    [ "$p" = 0 ] || { log "device marked provisioned"; exit 3; }
+    ssaid_ok || log "WARNING: SSAID key not the one written"
+    wait_imei
+    wait_wifi
+    touch /tmp/device-ready
+}
+
+# Provisioning shows its network picker while Wi-Fi is still coming up (seen in CI 2 s after boot):
+# ready means connected to AndroidWifi.
+wait_wifi() {
+    local i s
+    for i in $(seq 1 60); do
+        s=$($A shell cmd wifi status 2>/dev/null | tr -d '\r')
+        case $s in *"is connected to"*) log "Wi-Fi connected after $((i / 2)) s"; return ;; esac
+        # a /data without the saved AndroidWifi network (seen once after a bake) never connects by itself
+        if [ "$i" = 6 ] && ! $A shell cmd wifi list-networks 2>/dev/null | grep -q AndroidWifi; then
+            log "no saved AndroidWifi network: adding it"
+            $A shell cmd wifi connect-network AndroidWifi open >/dev/null 2>&1
+        fi
+        sleep 0.5
+    done
+    log "WARNING: Wi-Fi not connected after 30 s: $(echo "$s" | head -2 | tr '\n' ' ')"
 }
 
 cmd_bake() {
@@ -923,9 +1092,7 @@ cmd_bake() {
 # transaction numbers are tried for the IMSI if 8 does not answer).
 cmd_ids() {
     mkdir -p "$OUT"
-    BOOT_LIGHT=1
-    start_emu
-    reset_device
+    boot_ready
     sleep 15
     local ok=0 serial mac sim imei imsi at_imei display model maker
     sub() { $A shell service call iphonesubinfo "$1" s16 root 2>/dev/null | grep -oE "'[^']*'" | tr -d "'.[:space:]"; }
@@ -1004,10 +1171,7 @@ cmd_e2e() {
     [ -f "$WORK/qr.png" ] || { log "need $WORK/qr.png"; exit 2; }
     mkdir -p "$OUT"
     [ -f "$WORK/qr.json" ] && read_dpc "$WORK/qr.json"
-    BOOT_LIGHT=1
-    start_emu
-    serve_agent
-    reset_device
+    boot_ready
     scan_qr_sizes
     check_decoded
     read_dpc "$OUT/decoded.json"
@@ -1031,15 +1195,13 @@ case "$CMD" in
     e2e) cmd_e2e ;;
     scan) cmd_scan ;;
     ids) cmd_ids ;;
+    bake-noenc) cmd_bake_noenc ;;
     qr) cmd_qr "${2:-}" "${3:-}" ;;
     start)
-        BOOT_LIGHT=1
-        start_emu
-        serve_agent
-        # reset applies the guest IMEI and build props, restarts, and waits for the IMEI
-        reset_device
+        # main: light boot + reset_device (IMEI, build props, restart); noenc: the one boot with the baked /data
+        boot_ready
         log "running and ready after ${SECONDS} s (/tmp/device-ready); docker exec -it <container> adb shell"
         tail -f /tmp/emulator.log
         ;;
-    *) echo "usage: emu.sh bake|e2e|scan|start|ids|qr <png> [scan]"; exit 2 ;;
+    *) echo "usage: emu.sh bake|bake-noenc|e2e|scan|start|ids|qr <png> [scan]"; exit 2 ;;
 esac

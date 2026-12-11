@@ -1,0 +1,99 @@
+name: noenc
+
+# SPIKE: unencrypted /data baked into the image, one emulator boot per start.
+# Runs only for the noenc branch (or by hand) and pushes only android-NN-noenc tags,
+# so main's :latest, :<sha>, :android-NN and :android-NN-<sha> are never touched.
+on:
+  push:
+    branches: [noenc]
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  image:
+    name: noenc image (Android ${{ matrix.android }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { android: "14", api: "34", update_emulator: "0" }
+          - { android: "15", api: "35", update_emulator: "1" }
+          - { android: "16", api: "36", update_emulator: "1" }
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Free disk space (the image is several GB)
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm
+
+      - name: Build base image
+        run: docker build --build-arg API=${{ matrix.api }} --build-arg UPDATE_EMULATOR=${{ matrix.update_emulator }} -t mdm-emu:base .
+
+      - name: Patch the system image (noenc/noenc_patch.py)
+        run: docker build -f Dockerfile.noenc --build-arg BASE=mdm-emu:base -t mdm-emu:noenc-base .
+
+      - name: Bake the unencrypted /data
+        run: |
+          docker run --device /dev/kvm --cap-add NET_ADMIN --sysctl net.ipv6.conf.all.disable_ipv6=0 --name bake mdm-emu:noenc-base bake-noenc
+          docker commit --change 'CMD ["e2e"]' bake mdm-emu:ready
+          docker rm bake
+          docker image inspect mdm-emu:ready --format 'image size {{.Size}} bytes'
+
+      - name: Check device identity
+        run: |
+          docker run --rm --device /dev/kvm --cap-add NET_ADMIN --sysctl net.ipv6.conf.all.disable_ipv6=0 \
+            -e DEVICE_SERIAL=CITEST123 -e DEVICE_IMEI=356938035643809 \
+            -e DEVICE_SSAID_KEY=0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF \
+            mdm-emu:ready ids
+
+      - name: Full QR Device Owner provisioning with the test DPC
+        run: |
+          mkdir -p e2e-work
+          docker run --rm -v "$PWD/noenc/testdpc:/dpc:ro" -v "$PWD/e2e-work:/o" --entrypoint bash mdm-emu:ready /dpc/build.sh /o
+          docker run --rm --device /dev/kvm --cap-add NET_ADMIN --sysctl net.ipv6.conf.all.disable_ipv6=0 \
+            -v "$PWD/e2e-work:/work" mdm-emu:ready e2e 2>&1 | tee e2e.log
+          grep -q "PASS: com.example.dpc/com.example.dpc.AdminReceiver is Device Owner" e2e.log
+
+      - name: Tags for this Android version
+        run: |
+          # SemVer scheme (as main): a vX.Y.Z tag publishes -noenc-X.Y.Z and -noenc-X.Y, a branch build -noenc and -noenc-<sha7>
+          N="android-${{ matrix.android }}-noenc"
+          if [[ $GITHUB_REF == refs/tags/v*.*.* ]]; then v=${GITHUB_REF#refs/tags/v}; T="$N-$v $N-${v%.*}"; else T="$N $N-${GITHUB_SHA::7}"; fi
+          echo "TAGS=$T" >> "$GITHUB_ENV"
+          echo "tags: $T"
+
+      - name: Push to GHCR
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          IMG="ghcr.io/${GITHUB_REPOSITORY,,}"
+          for t in $TAGS; do
+            docker tag mdm-emu:ready "$IMG:$t"
+            docker push "$IMG:$t"
+          done
+
+      - name: Push to Docker Hub (only when DOCKER_HUB_USERNAME and DOCKER_HUB_TOKEN secrets are set)
+        env:
+          DH_USER: ${{ secrets.DOCKER_HUB_USERNAME }}
+          DH_TOKEN: ${{ secrets.DOCKER_HUB_TOKEN }}
+        run: |
+          if [ -z "$DH_USER" ] || [ -z "$DH_TOKEN" ]; then echo "no Docker Hub secrets, skipped"; exit 0; fi
+          echo "$DH_TOKEN" | docker login -u "$DH_USER" --password-stdin
+          IMG="docker.io/$DH_USER/${GITHUB_REPOSITORY#*/}"
+          for t in $TAGS; do
+            docker tag mdm-emu:ready "$IMG:$t"
+            docker push "$IMG:$t"
+          done
