@@ -1058,21 +1058,29 @@ boot_ready() {
     touch /tmp/device-ready
 }
 
-# Provisioning shows its network picker while Wi-Fi is still coming up (seen in CI 2 s after boot):
-# ready means connected to AndroidWifi.
+# Provisioning shows its network picker while Wi-Fi is still coming up (seen in CI 2 s after boot), or
+# when Wi-Fi is up but not validated ("Connected / No internet access", seen in CI after the MAC change):
+# ready means AndroidWifi connected and validated (against the local probe, see set_local_validation).
 wait_wifi() {
-    local i s
-    for i in $(seq 1 60); do
-        s=$($A shell cmd wifi status 2>/dev/null | tr -d '\r')
-        case $s in *"is connected to"*) log "Wi-Fi connected after $((i / 2)) s"; return ;; esac
+    local i
+    for ((i = 1; i <= 90; i++)); do
+        if $A shell dumpsys connectivity 2>/dev/null | grep "WIFI CONNECTED" | grep -q IS_VALIDATED; then
+            log "Wi-Fi validated after $i s"
+            return 0
+        fi
         # a /data without the saved AndroidWifi network (seen once after a bake) never connects by itself
-        if [ "$i" = 6 ] && ! $A shell cmd wifi list-networks 2>/dev/null | grep -q AndroidWifi; then
+        if [ "$i" = 3 ] && ! $A shell cmd wifi list-networks 2>/dev/null | grep -q AndroidWifi; then
             log "no saved AndroidWifi network: adding it"
             $A shell cmd wifi connect-network AndroidWifi open >/dev/null 2>&1
         fi
-        sleep 0.5
+        if (( i % 20 == 0 )); then
+            log "Wi-Fi not validated after $i s, asking it to connect again"
+            $A shell 'svc wifi enable; cmd wifi connect-network AndroidWifi open' >/dev/null 2>&1
+        fi
+        sleep 1
     done
-    log "WARNING: Wi-Fi not connected after 30 s: $(echo "$s" | head -2 | tr '\n' ' ')"
+    log "Wi-Fi not validated after 90 s: $($A shell cmd wifi status 2>/dev/null | tr -d '\r' | head -2 | tr '\n' ' ')"
+    exit 3
 }
 
 cmd_bake() {
