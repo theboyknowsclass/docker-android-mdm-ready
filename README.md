@@ -50,6 +50,8 @@ Releases follow SemVer: major = breaking run flags or env, minor = new features,
 | `scan` | decode `qr.png` only (`work/out/camera-frame.png`) |
 | `bake` | image preparation (build only) |
 
+Google's Setup Wizard QR reader (6 taps) is not built in; see [docs/SETUP-WIZARD.md](docs/SETUP-WIZARD.md) to add it by hand.
+
 ## Options (`-e NAME=value`)
 
 | Name | Default | Purpose |

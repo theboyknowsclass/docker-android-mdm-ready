@@ -3,13 +3,8 @@
 #
 #   bake      one-off, needs KVM: disable verity, check the system changes take, drop /data. Each
 #             start redoes them on its fresh /data (one extra reboot): root, GoogleSdkSetup out, scanner app.
-#   bake-sw   one-off, needs KVM, image from Dockerfile.setupwizard: also install the Google Setup Wizard
-#             pulled from a phone (/opt/mdmtest/setupwizard).
-#   bake-builtin  bake + bake-sw in one go, for Dockerfile.builtin (no test scanner, Setup Wizard only)
 #   e2e       reset, scan /work/qr.png with the test scanner app, provision from the decoded text,
 #             assert the DPC from the QR is Device Owner. Exit 0 = pass.
-#   e2e-sw    reset, 6 taps on the Setup Wizard welcome screen, its own QR reader scans /work/qr.png,
-#             assert Device Owner. Exit 0 = pass.
 #   scan      boot, decode /work/qr.png with the test scanner, compare with /work/qr.json. Exit 0 = pass.
 #   start     boot the emulator with /work/qr.png on the camera (blank without one), reset to un-set-up,
 #             wait until the device is ready (/tmp/device-ready) and keep running (docker exec ... adb shell).
@@ -38,7 +33,7 @@
 #   Mouse clicks in the browser reach the emulator, so you can tap it yourself.
 #
 # /work (mount it):
-#   qr.png     the QR image to scan (required for e2e / e2e-sw)
+#   qr.png     the QR image to scan (required for e2e)
 #   qr.json    optional: the exact text the QR should decode to; e2e checks the decoded text against it
 #   agent.apk  optional: served at http://10.0.2.2:8099/agent.apk for QRs that point there
 #   out/       written: decoded.json, logcat.txt, screen-N.png, fail.png
@@ -61,7 +56,6 @@ BUTTONS=${BUTTONS:-Next|Accept|Accept &amp; continue|Continue|Agree|I agree|OK|D
 # extra buttons tapped on the DPC's own screens after PROVISION_FINALIZATION
 DPC_BUTTONS=${DPC_BUTTONS:-NEXT|CONTINUE|Grant Permission|GRANT PERMISSION|Allow|ALLOW|CONFIRM &(amp;)? [A-Z]+|Confirm &(amp;)? [a-z]+|ENROL|Enrol|ENROLL|Enroll|FINISH|Finish}
 SCANNER=dev.mdmready.qrscan
-SETUPWIZARD=com.google.android.setupwizard
 A="adb -s emulator-5554"
 DPC=""
 VIEW=${VIEW:-0}
@@ -536,8 +530,7 @@ start_emu() {
 
 # System changes (adb remount) live in an overlay on /data, which the image does not ship (drop_data).
 # On a fresh /data the first remount sets the overlay up and needs one reboot; after that, take
-# GoogleSdkSetup (the stub that marks the emulator as set up) out of priv-app and set the Setup Wizard
-# props. Once per container process; takes effect at reset_device's restart.
+# GoogleSdkSetup (the stub that marks the emulator as set up) out of priv-app. Once per container process; takes effect at reset_device's restart.
 ensure_system() {
     [ "${SYSTEM_READY:-}" = 1 ] && return 0
     if [ "${SYSTEM_READY:-}" = early ]; then
@@ -552,10 +545,6 @@ ensure_system() {
         || { log "system is not writable after remount"; exit 3; }
     # GoogleSdkSetup has to leave priv-app entirely (a renamed folder inside priv-app is still scanned).
     $A shell 'mkdir -p /system_ext/mdmtest-disabled; for d in /system_ext/priv-app/GoogleSdkSetup /system_ext/priv-app/GoogleSdkSetup.disabled; do [ -d $d ] && mv $d /system_ext/mdmtest-disabled/; done'
-    $A shell 'for f in /system/build.prop /system_ext/etc/build.prop /product/etc/build.prop /vendor/build.prop /odm/etc/build.prop /vendor/odm/etc/build.prop; do if [ -f $f ] && grep -q "^ro.setupwizard.mode=" $f; then sed -i "s/^ro.setupwizard.mode=.*/ro.setupwizard.mode=OPTIONAL/" $f; fi; done'
-    # The emulator injects ro.test_harness=1 at boot (qemu-props), and the Setup Wizard finishes itself
-    # straight away in a test harness. Read-only props are first-set-wins and build.prop is read first.
-    $A shell 'f=/system_ext/etc/build.prop; grep -q "^ro.test_harness=" $f || echo "ro.test_harness=0" >> $f'
 }
 
 # adb remount as soon as adbd and /data are up; 0 = the overlay is set up and waits for a reboot.
@@ -695,7 +684,6 @@ reset_device() {
     ensure_system
     log "reset to un-set-up"
     rm -f /tmp/device-ready
-    $A shell pm clear "$SETUPWIZARD" >/dev/null 2>&1
     # The emulator is killed straight after (no clean shutdown). system_server can still write its
     # in-memory settings back before it dies, so mark the device un-set-up in memory too; then a late
     # write-back keeps device_provisioned=0 instead of forcing a second reset.
@@ -716,16 +704,6 @@ reset_device() {
     fi
     if [ -n "$DPC" ]; then
         $A shell pm uninstall "${DPC%%/*}" >/dev/null 2>&1
-    fi
-    # The Setup Wizard disables its own main activity once it has run (or skipped itself); turn it back on
-    # and send the device home so the welcome screen comes up.
-    if $A shell pm list packages -s | grep -q "package:$SETUPWIZARD\$"; then
-        $A shell pm enable "$SETUPWIZARD/.SetupWizardActivity" >/dev/null 2>&1
-        $A shell pm enable "$SETUPWIZARD/.deferred.ComponentStateMitigationReceiver" >/dev/null 2>&1
-        # on a Pixel a default-permissions file pre-grants this; without it the QR reader gets no camera
-        $A shell pm grant "$SETUPWIZARD" android.permission.CAMERA >/dev/null 2>&1
-        $A shell am start -W -n "$SETUPWIZARD/.SetupWizardActivity" >/dev/null 2>&1
-        sleep 5
     fi
     case "$CMD" in bake*) ;; *) wait_imei ;; esac
     local p
@@ -926,69 +904,6 @@ cmd_bake() {
     log "bake done: docker commit this container"
 }
 
-cmd_bake_sw() {
-    local sw=$MT/setupwizard
-    ls "$sw"/apk/*.apk >/dev/null 2>&1 || { log "no APKs in $sw/apk"; exit 2; }
-    # Only the Setup Wizard's own allowlist entries go in, under a new file name, so no emulator
-    # allowlist file is overwritten (a missing privapp allowlist entry stops system_server booting).
-    # Allowlist entries per APK package: taken from the phone/factory permission files when they name
-    # the package, otherwise generated from every permission the APK asks for (entries for
-    # non-privileged permissions are ignored by Android).
-    local bt apk pkg
-    bt=$(ls -d /opt/android/build-tools/* | sort -V | tail -1)
-    rm -rf /tmp/swperm
-    mkdir -p /tmp/swperm
-    for apk in "$sw"/apk/*.apk; do
-        pkg=$("$bt/aapt2" dump packagename "$apk" 2>/dev/null | tr -d '\r')
-        [ -n "$pkg" ] || { log "cannot read the package name of $apk"; exit 2; }
-        log "$(basename "$apk"): package $pkg"
-        "$bt/aapt2" dump permissions "$apk" 2>/dev/null >> "/tmp/swperm/$pkg"
-    done
-    python3 - "$sw/permissions" /tmp/privapp-permissions-mdmtest-setupwizard.xml /tmp/swperm <<'PY' || exit 2
-import glob, os, re, sys
-import xml.etree.ElementTree as ET
-src, out, reqdir = sys.argv[1:4]
-root = ET.Element("permissions")
-for pkg in sorted(os.listdir(reqdir)):
-    found = 0
-    for f in sorted(glob.glob(src + "/*.xml")):
-        for e in ET.parse(f).getroot():
-            if e.get("package") == pkg:
-                root.append(e)
-                found += 1
-    if found:
-        print(pkg + ":", found, "allowlist entries from the permission files")
-        continue
-    names = sorted(set(re.findall(r"uses-permission(?:-sdk-23)?: name='([^']+)'", open(os.path.join(reqdir, pkg)).read())))
-    if not names:
-        sys.exit(pkg + ": no allowlist entries and could not read the APK's permissions")
-    e = ET.SubElement(root, "privapp-permissions", package=pkg)
-    for n in names:
-        ET.SubElement(e, "permission", name=n)
-    print(pkg + ": allowlist generated from the APK,", len(names), "permissions")
-ET.ElementTree(root).write(out, encoding="utf-8", xml_declaration=True)
-PY
-    start_emu
-    ensure_system
-    $A shell 'mkdir -p /system_ext/priv-app/MdmTestSetupWizard'
-    $A push "$sw"/apk/*.apk /system_ext/priv-app/MdmTestSetupWizard/
-    $A push /tmp/privapp-permissions-mdmtest-setupwizard.xml /system_ext/etc/permissions/
-    $A shell 'chmod 755 /system_ext/priv-app/MdmTestSetupWizard; chmod 644 /system_ext/priv-app/MdmTestSetupWizard/* /system_ext/etc/permissions/privapp-permissions-mdmtest-setupwizard.xml; restorecon -R /system_ext/priv-app/MdmTestSetupWizard /system_ext/etc/permissions'
-    log "rebooting with the Setup Wizard"
-    stop_emu
-    if ! start_emu; then
-        $A logcat -d | grep -iE 'privapp-permissions|FATAL EXCEPTION|setupwizard' | tail -20
-        log "no boot with the Setup Wizard installed"
-        exit 3
-    fi
-    root_up
-    $A shell pm list packages -s | grep -q "$SETUPWIZARD" || { log "Setup Wizard not installed as a system app"; exit 3; }
-    reset_device
-    $A shell dumpsys activity activities | grep -m1 topResumedActivity
-    stop_emu
-    log "bake-sw done: docker commit this container"
-}
-
 # Boot, reset with the chosen identity and check what Android and the modem report.
 # Telephony is asked as root: "service call iphonesubinfo" 1 = IMEI, 8 = IMSI (Android 14; other
 # transaction numbers are tried for the IMSI if 8 does not answer).
@@ -1096,45 +1011,10 @@ cmd_e2e() {
     keep_or_stop
 }
 
-cmd_e2e_sw() {
-    [ -f "$WORK/qr.png" ] || { log "need $WORK/qr.png"; exit 2; }
-    [ -f "$WORK/qr.json" ] || { log "need $WORK/qr.json (to know which DPC to expect)"; exit 2; }
-    mkdir -p "$OUT"
-    read_dpc "$WORK/qr.json"
-    BOOT_LIGHT=1
-    start_emu
-    serve_agent
-    reset_device
-    local top size w h
-    for _ in $(seq 1 30); do
-        top=$($A shell dumpsys activity activities | grep -m1 topResumedActivity)
-        grep -q "$SETUPWIZARD" <<<"$top" && break
-        sleep 2
-    done
-    grep -q "$SETUPWIZARD" <<<"$top" || fail "Setup Wizard welcome screen not shown (top: $top)"
-    size=$($A shell wm size | grep -oE '[0-9]+x[0-9]+' | tail -1)
-    w=${size%x*}
-    h=${size#*x}
-    log "6 taps on the welcome screen"
-    for _ in 1 2 3 4 5 6; do
-        $A shell input tap $(( w / 2 )) $(( h / 4 ))
-        sleep 0.3
-    done
-    sleep 10
-    BUTTONS="$BUTTONS|AndroidWifi|Set up|Scan"
-    tap_through 15 || fail "$DPC is not Device Owner"
-    report
-    log "PASS: $DPC is Device Owner (Setup Wizard QR reader)"
-    stop_emu
-}
-
 CMD=${1:-e2e}
 case "$CMD" in
     bake) cmd_bake ;;
-    bake-sw) cmd_bake_sw ;;
-    bake-builtin) cmd_bake && cmd_bake_sw ;;
     e2e) cmd_e2e ;;
-    e2e-sw) cmd_e2e_sw ;;
     scan) cmd_scan ;;
     ids) cmd_ids ;;
     qr) cmd_qr "${2:-}" "${3:-}" ;;
@@ -1147,5 +1027,5 @@ case "$CMD" in
         log "running and ready after ${SECONDS} s (/tmp/device-ready); docker exec -it <container> adb shell"
         tail -f /tmp/emulator.log
         ;;
-    *) echo "usage: emu.sh bake|bake-sw|bake-builtin|e2e|e2e-sw|scan|start|ids|qr <png> [scan]"; exit 2 ;;
+    *) echo "usage: emu.sh bake|e2e|scan|start|ids|qr <png> [scan]"; exit 2 ;;
 esac
