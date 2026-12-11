@@ -266,6 +266,18 @@ http.server.ThreadingHTTPServer(("0.0.0.0", 8204), H).serve_forever()
 ' mdmready-204 > /tmp/http204.log 2>&1 &
 }
 
+# Android 14 asks Google Play services to install or update Google's DPC (the device policy management
+# role holder) before provisioning. Play services' current config does that through the Play Store,
+# which on the emulator cannot install apps ("Install is not supported"), and provisioning then stops
+# unless the intent has PROVISIONING_ALLOW_OFFLINE. With the role holder config empty (a runtime overlay,
+# gone at the next boot), Android provisions the QR's DPC itself ("Provisioning via platform").
+# NO_ROLE_HOLDER=0 keeps Google's role holder (then PROV_ALLOW_OFFLINE=1 is needed on the emulator).
+no_role_holder() {
+    [ "${NO_ROLE_HOLDER:-1}" = 1 ] || return 0
+    $A shell 'cmd overlay fabricate --target android --name mdmready_norh android:string/config_devicePolicyManagement 0x03 "" && cmd overlay fabricate --target android --name mdmready_norhu android:string/config_devicePolicyManagementUpdater 0x03 "" && cmd overlay enable com.android.shell:mdmready_norh && cmd overlay enable com.android.shell:mdmready_norhu' >/dev/null 2>&1 \
+        || log "WARNING: could not clear the device policy management role holder"
+}
+
 set_local_validation() {
     [ "${LOCAL_VALIDATION:-1}" = 1 ] || return 0
     serve_204
@@ -522,6 +534,7 @@ start_emu() {
     fi
     install_test_apps
     # before the Wi-Fi toggle in set_wifi_mac, so the network is checked again against the local probe
+    no_role_holder
     set_local_validation
     set_wifi_mac
     inject_certs
@@ -1001,7 +1014,7 @@ cmd_e2e() {
     log "provision, expecting Device Owner $DPC"
     $A logcat -c
     local prov
-    prov=$($A shell "PROV_ALLOW_OFFLINE=${PROV_ALLOW_OFFLINE:-1} CLASSPATH=/data/local/tmp/qr-provisioner.dex app_process / QrProvisioner /data/local/tmp/qr.json" | tr -d '\r')
+    prov=$($A shell "PROV_ALLOW_OFFLINE=${PROV_ALLOW_OFFLINE:-0} CLASSPATH=/data/local/tmp/qr-provisioner.dex app_process / QrProvisioner /data/local/tmp/qr.json" | tr -d '\r')
     log "provisioning intent: ${prov#*result=}"
     grep -q 'result=0' <<<"$prov" || fail "provisioning intent refused"
     sleep 10
