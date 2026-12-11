@@ -5,6 +5,8 @@ Release: add a `## X.Y.Z` section here, merge, then tag `vX.Y.Z` on main. CI pub
 
 ## Unreleased
 
+## 1.1.0
+
 - Provisioning skips Google's role holder (`NO_ROLE_HOLDER`, on by default): Android provisions the QR's DPC itself, as the old images did, without `PROVISIONING_ALLOW_OFFLINE`
 - Changed: `PROV_ALLOW_OFFLINE` is now opt-in (default `0`), so the provisioning intent is the QR's own; only needed with `NO_ROLE_HOLDER=0`
 - The provisioning helper is now `QrProvisioner` (`src/QrProvisioner.java`, `/opt/mdmtest/qr-provisioner.dex`). `Prov` and `prov.dex` still work and are deprecated.
