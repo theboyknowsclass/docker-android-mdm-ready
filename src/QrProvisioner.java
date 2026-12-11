@@ -35,11 +35,11 @@ public class QrProvisioner {
             }
         }
         // Android 14 ManagedProvisioning first tries to update the device management role holder from
-        // Play. That fails without internet, behind a blocking proxy, or with HTTP 400 on the emulator,
+        // Play services, which on the emulator fails ("Install is not supported": no real Play Store),
         // and without this extra provisioning then stops ("offline provisioning is not allowed").
-        // Default it to true unless the QR sets it; PROV_ALLOW_OFFLINE=0 leaves it out.
+        // Opt in with PROV_ALLOW_OFFLINE=1 (only needed with NO_ROLE_HOLDER=0); off by default, as on a real phone. A value in the QR wins.
         String offline = "android.app.extra.PROVISIONING_ALLOW_OFFLINE";
-        if (!json.has(offline) && !"0".equals(System.getenv("PROV_ALLOW_OFFLINE"))) {
+        if (!json.has(offline) && "1".equals(System.getenv("PROV_ALLOW_OFFLINE"))) {
             intent.putExtra(offline, true);
         }
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
