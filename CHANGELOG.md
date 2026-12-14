@@ -5,6 +5,10 @@ Release: add a `## X.Y.Z` section here, merge, then tag `vX.Y.Z` on main. CI pub
 
 ## Unreleased
 
+## 1.2.1
+
+- Fix: on Android 14 the dialog watcher read a stale focused window and never answered "isn't responding" dialogs; it now reads `dumpsys window displays` (tested on 14/15/16 with forced crash and ANR dialogs, incl. System UI).
+
 ## 1.2.0
 
 - Dialog watcher (`DIALOG_WATCH=1`, default): taps Wait on ANR dialogs (e.g. "System UI isn't responding"), closes crash dialogs, and records the DPC's "Something went wrong" details to `/work/out/error-*.txt`, then taps Retry once.
