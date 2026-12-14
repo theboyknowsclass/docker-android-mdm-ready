@@ -282,6 +282,7 @@ no_role_holder() {
 # "Application Not Responding: <pkg>" (ANR) and "Application Error: <pkg>" (crash).
 ERROR_TEXT=${ERROR_TEXT:-Something went wrong|Something Went Wrong}
 DETAILS_BUTTONS=${DETAILS_BUTTONS:-View details|View Details|VIEW DETAILS|Details|DETAILS|Show details}
+RETRY_BUTTONS=${RETRY_BUTTONS:-RETRY|Retry|Try again|TRY AGAIN}
 
 # HIDE_ERROR_DIALOGS=1: Android shows no ANR/crash dialogs. A hung app is then killed instead of
 # waited for (AOSP kills it when no dialog can be shown), which can stop a DPC in the middle of
@@ -307,7 +308,8 @@ tap_text() {
 ui_text() { grep -oE 'text="[^"]+"' <<<"$1" | cut -d'"' -f2 | paste -sd'|' -; }
 
 # One check: ANR dialog -> "Wait"; crash dialog -> log it and "Close app"; the DPC's
-# "Something went wrong" -> log the screen, open its details and save them to $OUT.
+# "Something went wrong" -> log the screen, open its details, save them to $OUT, tap RETRY once
+# (the watcher handles each error screen once; e2e loops come back to it on later rounds).
 # Pass a fresh ui dump as $1 to skip the focus check. Returns 0 if it handled something.
 handle_dialogs() {
     local ui=${1:-} focus t f
@@ -338,6 +340,9 @@ handle_dialogs() {
         fi
         tr '|' '\n' <<<"$t" > "$f.txt"
         log "saved $f.txt"
+        # then one RETRY (the details are a dialog or page over the error screen)
+        $A shell input keyevent KEYCODE_BACK; sleep 2
+        tap_text "$RETRY_BUTTONS" "$(ui_dump)" && log "error screen: tapped RETRY"
         return 0
     fi
     return 1

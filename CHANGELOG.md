@@ -7,7 +7,7 @@ Release: add a `## X.Y.Z` section here, merge, then tag `vX.Y.Z` on main. CI pub
 
 ## 1.2.0
 
-- Dialog watcher (`DIALOG_WATCH=1`, default): taps Wait on ANR dialogs (e.g. "System UI isn't responding"), closes crash dialogs, and records the DPC's "Something went wrong" details to `/work/out/error-*.txt`.
+- Dialog watcher (`DIALOG_WATCH=1`, default): taps Wait on ANR dialogs (e.g. "System UI isn't responding"), closes crash dialogs, and records the DPC's "Something went wrong" details to `/work/out/error-*.txt`, then taps Retry once.
 - `HIDE_ERROR_DIALOGS=1` (opt-in) sets Android's `hide_error_dialogs`.
 - Docs: README troubleshooting for `/dev/kvm` missing on Windows/WSL.
 
