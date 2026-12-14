@@ -6,6 +6,8 @@ Release: add a `## X.Y.Z` section here, merge, then tag `vX.Y.Z` on main. CI pub
 ## Unreleased
 
 - Docs: README troubleshooting for `/dev/kvm` missing on Windows/WSL.
+- Fix: an "isn't responding" (ANR) dialog during provisioning is answered with Wait instead of staying up until the run fails.
+- The DPC's "Something went wrong" screen is retried once (RETRY); what View Details shows is logged (`agent error: ...`, `out/agent-error.png`), and a second error fails the run with it.
 
 ## 1.1.0
 

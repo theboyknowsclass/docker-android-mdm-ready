@@ -52,7 +52,8 @@ CAM_CANVAS=${CAM_CANVAS:-2000}
 CAM_CANVAS_W=${CAM_CANVAS_W:-$CAM_CANVAS}
 CAM_CANVAS_H=${CAM_CANVAS_H:-$CAM_CANVAS}
 CAM_XOFF=${CAM_XOFF:--447}
-BUTTONS=${BUTTONS:-Next|Accept|Accept &amp; continue|Continue|Agree|I agree|OK|Done}
+# "Wait" answers an "isn't responding" (ANR) dialog, which otherwise stays up until the run fails
+BUTTONS=${BUTTONS:-Next|Accept|Accept &amp; continue|Continue|Agree|I agree|OK|Done|Wait}
 # extra buttons tapped on the DPC's own screens after PROVISION_FINALIZATION
 DPC_BUTTONS=${DPC_BUTTONS:-NEXT|CONTINUE|Grant Permission|GRANT PERMISSION|Allow|ALLOW|CONFIRM &(amp;)? [A-Z]+|Confirm &(amp;)? [a-z]+|ENROL|Enrol|ENROLL|Enroll|FINISH|Finish}
 SCANNER=dev.mdmready.qrscan
@@ -751,6 +752,36 @@ owner_ok() {
     $A shell dumpsys device_policy 2>/dev/null | grep -A1 'Device Owner:' | grep -q "admin=ComponentInfo{$DPC}"
 }
 
+# Tap the first element whose text matches the extended regex $2 in the UI dump $1; fails if none.
+tap_text() {
+    local b
+    b=$(grep -oE "text=\"($2)\"[^>]*bounds=\"\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]\"" <<<"$1" | head -1 | grep -oE '\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]')
+    [ -n "$b" ] || return 1
+    set -- $(grep -oE '[0-9]+' <<<"$b")
+    $A shell input tap $(( ($1 + $3) / 2 )) $(( ($2 + $4) / 2 ))
+}
+
+ui_dump() {
+    $A shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1
+    $A exec-out cat /sdcard/ui.xml 2>/dev/null
+}
+
+# The DPC's "Something went wrong" screen: log what View Details shows, then tap RETRY once.
+# A second error fails the run with those details.
+agent_error() {
+    local details
+    tap_text "$1" "View Details|VIEW DETAILS" && sleep 3
+    details=$(ui_dump | grep -oE 'text="[^"]+"' | tr '\n' ' ' | cut -c1-400)
+    $A exec-out screencap -p > "$OUT/agent-error.png" 2>/dev/null
+    log "agent error: $details"
+    [ "${AGENT_RETRIED:-0}" = 1 ] && fail "agent error after RETRY: $details"
+    AGENT_RETRIED=1
+    $A shell input keyevent KEYCODE_BACK
+    sleep 2
+    if tap_text "$(ui_dump)" "RETRY|Retry"; then log "agent error: tapped RETRY"; fi
+    sleep 8
+}
+
 # Laptop-tested against a real enrolment server: ManagedProvisioning screens, then (once it has left
 # the foreground) PROVISION_FINALIZATION, then the DPC's own screens until it leaves the foreground.
 # uiautomator writes "&" as "&amp;", so the patterns accept both.
@@ -780,6 +811,10 @@ finalize_provisioning() {
         esac
         $A shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1
         ui=$($A exec-out cat /sdcard/ui.xml 2>/dev/null)
+        if grep -q 'text="Something went wrong"' <<<"$ui"; then
+            agent_error "$ui"
+            continue
+        fi
         log "${top##*.} screen $r: $(grep -oE 'text="[^"]+"' <<<"$ui" | tr '\n' ' ' | cut -c1-200)"
         $A exec-out screencap -p > "$OUT/final-$r.png" 2>/dev/null
         b=$(grep -oE "text=\"($BUTTONS|$DPC_BUTTONS)\"[^>]*bounds=\"\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]\"" <<<"$ui" | head -1 | grep -oE '\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]')
