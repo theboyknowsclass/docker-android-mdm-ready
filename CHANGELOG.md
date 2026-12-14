@@ -8,6 +8,7 @@ Release: add a `## X.Y.Z` section here, merge, then tag `vX.Y.Z` on main. CI pub
 ## 1.2.1
 
 - Fix: on Android 14 the dialog watcher read a stale focused window and never answered "isn't responding" dialogs; it now reads `dumpsys window displays` (tested on 14/15/16 with forced crash and ANR dialogs, incl. System UI).
+- Fix: on the DPC's error screen, Retry is tapped on the details view when it shows one, before pressing Back (Back could leave the DPC).
 
 ## 1.2.0
 
