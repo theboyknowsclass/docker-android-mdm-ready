@@ -314,7 +314,7 @@ ui_text() { grep -oE 'text="[^"]+"' <<<"$1" | cut -d'"' -f2 | paste -sd'|' -; }
 handle_dialogs() {
     local ui=${1:-} focus t f
     if [ -z "$ui" ]; then
-        focus=$($A shell dumpsys window 2>/dev/null | grep -m1 mCurrentFocus)
+        focus=$($A shell dumpsys window displays 2>/dev/null | grep -m1 mCurrentFocus)
         case "$focus" in
             *"Application Not Responding"* | *"Application Error"*) ui=$(ui_dump) ;;
             *) [ "${2:-}" = full ] && ui=$(ui_dump) ;;
@@ -355,7 +355,7 @@ dialog_watch() {
     (
         local last="" focus n=0 seen=""
         while sleep 5; do
-            focus=$($A shell dumpsys window 2>/dev/null | grep -m1 mCurrentFocus) || continue
+            focus=$($A shell dumpsys window displays 2>/dev/null | grep -m1 mCurrentFocus) || continue
             n=$((n + 1))
             case "$focus" in
                 *"Application Not Responding"* | *"Application Error"*) handle_dialogs ;;
