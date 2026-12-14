@@ -5,6 +5,8 @@ Release: add a `## X.Y.Z` section here, merge, then tag `vX.Y.Z` on main. CI pub
 
 ## Unreleased
 
+- Docs: README troubleshooting for `/dev/kvm` missing on Windows/WSL.
+
 ## 1.1.0
 
 - Provisioning skips Google's role holder (`NO_ROLE_HOLDER`, on by default): Android provisions the QR's DPC itself, as the old images did, without `PROVISIONING_ALLOW_OFFLINE`

@@ -4,7 +4,7 @@ Android 14/15/16 emulator in Docker for QR (Device Owner) enrolment tests. Scans
 
 ## Run
 
-Needs KVM (`/dev/kvm`; on WSL2 `modprobe kvm_intel` or `kvm_amd`).
+Needs KVM (`/dev/kvm`; on WSL2 `modprobe kvm_intel` or `kvm_amd`, see [Troubleshooting](#troubleshooting)).
 
 ```sh
 docker pull ghcr.io/theboyknowsclass/docker-android-mdm-ready:android-14-<sha>
@@ -105,6 +105,20 @@ docker rm bake
 
 - CI builds every push to `main` and pushes to GHCR + Docker Hub. PRs build and test only.
 - Base image pinned by digest (`emu.sh` patches emulator binaries). New base: update digest, let CI's identity check prove it.
+
+## Troubleshooting
+
+### `/dev/kvm: no such file or directory` (Windows/WSL)
+
+The WSL VM booted without the KVM module loaded, so Docker has no `/dev/kvm` to pass in.
+
+| Step | Command |
+|---|---|
+| Load it now | `wsl -u root modprobe kvm_intel` (AMD: `kvm_amd`) |
+| Load it every boot | add `command = modprobe kvm_intel` under `[boot]` in the distro's `/etc/wsl.conf`, then `wsl --shutdown` |
+| Check | `docker run --rm --device /dev/kvm alpine ls -l /dev/kvm` |
+
+- Needs nested virtualization on (WSL default on Windows 11).
 
 ## Licences
 
