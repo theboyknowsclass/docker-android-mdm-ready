@@ -278,6 +278,99 @@ no_role_holder() {
         || log "WARNING: could not clear the device policy management role holder"
 }
 
+# Android error dialogs and the DPC's error screen. Window titles are AOSP's own:
+# "Application Not Responding: <pkg>" (ANR) and "Application Error: <pkg>" (crash).
+ERROR_TEXT=${ERROR_TEXT:-Something went wrong|Something Went Wrong}
+DETAILS_BUTTONS=${DETAILS_BUTTONS:-View details|View Details|VIEW DETAILS|Details|DETAILS|Show details}
+
+# HIDE_ERROR_DIALOGS=1: Android shows no ANR/crash dialogs. A hung app is then killed instead of
+# waited for (AOSP kills it when no dialog can be shown), which can stop a DPC in the middle of
+# enrolment, so it is off by default and handle_dialogs taps "Wait" instead.
+hide_error_dialogs() {
+    $A shell settings put global hide_error_dialogs "$([ "${HIDE_ERROR_DIALOGS:-0}" = 1 ] && echo 1 || echo 0)" >/dev/null 2>&1
+}
+
+ui_dump() {
+    $A shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1
+    $A exec-out cat /sdcard/ui.xml 2>/dev/null
+}
+
+# tap_text <regex> <ui xml>: taps the first element whose text matches; 0 if it tapped.
+tap_text() {
+    local b
+    b=$(grep -oE "text=\"($1)\"[^>]*bounds=\"\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]\"" <<<"$2" | head -1 | grep -oE '\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]')
+    [ -n "$b" ] || return 1
+    set -- $(grep -oE '[0-9]+' <<<"$b")
+    $A shell input tap $(( ($1 + $3) / 2 )) $(( ($2 + $4) / 2 ))
+}
+
+ui_text() { grep -oE 'text="[^"]+"' <<<"$1" | cut -d'"' -f2 | paste -sd'|' -; }
+
+# One check: ANR dialog -> "Wait"; crash dialog -> log it and "Close app"; the DPC's
+# "Something went wrong" -> log the screen, open its details and save them to $OUT.
+# Pass a fresh ui dump as $1 to skip the focus check. Returns 0 if it handled something.
+handle_dialogs() {
+    local ui=${1:-} focus t f
+    if [ -z "$ui" ]; then
+        focus=$($A shell dumpsys window 2>/dev/null | grep -m1 mCurrentFocus)
+        case "$focus" in
+            *"Application Not Responding"* | *"Application Error"*) ui=$(ui_dump) ;;
+            *) [ "${2:-}" = full ] && ui=$(ui_dump) ;;
+        esac
+    fi
+    [ -n "$ui" ] || return 1
+    t=$(ui_text "$ui")
+    if grep -qE "responding" <<<"$t"; then
+        tap_text "Wait|WAIT" "$ui" && log "ANR dialog, tapped Wait: ${t:0:160}" && return 0
+    fi
+    if grep -qE "keeps stopping|has stopped" <<<"$t"; then
+        log "crash dialog: ${t:0:160}"
+        tap_text "Close app|Close|OK" "$ui" && return 0
+    fi
+    if grep -qE "$ERROR_TEXT" <<<"$t"; then
+        mkdir -p "$OUT"; f=$OUT/error-$(date +%H%M%S)
+        log "error screen: ${t:0:300}"
+        $A exec-out screencap -p > "$f.png" 2>/dev/null
+        if tap_text "$DETAILS_BUTTONS" "$ui"; then
+            sleep 2; ui=$(ui_dump); t=$(ui_text "$ui")
+            $A exec-out screencap -p > "$f-details.png" 2>/dev/null
+            log "error details: ${t:0:600}"
+        fi
+        tr '|' '\n' <<<"$t" > "$f.txt"
+        log "saved $f.txt"
+        return 0
+    fi
+    return 1
+}
+
+# DIALOG_WATCH=1 (start): in the background, every 5 s, answer ANR/crash dialogs and record the
+# DPC's error screen (its text is dumped only when the focused window changes or every 30 s).
+dialog_watch() {
+    [ "${DIALOG_WATCH:-1}" = 1 ] || return 0
+    (
+        local last="" focus n=0 seen=""
+        while sleep 5; do
+            focus=$($A shell dumpsys window 2>/dev/null | grep -m1 mCurrentFocus) || continue
+            n=$((n + 1))
+            case "$focus" in
+                *"Application Not Responding"* | *"Application Error"*) handle_dialogs ;;
+                *com.android.systemui* | *launcher* | "") ;;
+                *)
+                    if [ "$focus" != "$last" ] || [ $((n % 6)) = 0 ]; then
+                        ui=$(ui_dump)
+                        if grep -qE "$ERROR_TEXT" <<<"$ui"; then
+                            [ "$seen" = "$focus" ] || { handle_dialogs "$ui"; seen=$focus; }
+                        else
+                            seen=""
+                        fi
+                    fi ;;
+            esac
+            last=$focus
+        done
+    ) &
+    log "dialog watcher running (DIALOG_WATCH=1)"
+}
+
 set_local_validation() {
     [ "${LOCAL_VALIDATION:-1}" = 1 ] || return 0
     serve_204
@@ -535,6 +628,7 @@ start_emu() {
     install_test_apps
     # before the Wi-Fi toggle in set_wifi_mac, so the network is checked again against the local probe
     no_role_holder
+    hide_error_dialogs
     set_local_validation
     set_wifi_mac
     inject_certs
@@ -778,8 +872,8 @@ finalize_provisioning() {
                 log "DPC setup done (top: ${top:-none})"
                 return 0 ;;
         esac
-        $A shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1
-        ui=$($A exec-out cat /sdcard/ui.xml 2>/dev/null)
+        ui=$(ui_dump)
+        if handle_dialogs "$ui"; then sleep 5; continue; fi
         log "${top##*.} screen $r: $(grep -oE 'text="[^"]+"' <<<"$ui" | tr '\n' ' ' | cut -c1-200)"
         $A exec-out screencap -p > "$OUT/final-$r.png" 2>/dev/null
         b=$(grep -oE "text=\"($BUTTONS|$DPC_BUTTONS)\"[^>]*bounds=\"\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]\"" <<<"$ui" | head -1 | grep -oE '\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]')
@@ -809,8 +903,8 @@ tap_through() {
     local rounds=$1 r ui b
     for r in $(seq 1 "$rounds"); do
         owner_ok && return 0
-        $A shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1
-        ui=$($A exec-out cat /sdcard/ui.xml 2>/dev/null)
+        ui=$(ui_dump)
+        if handle_dialogs "$ui"; then sleep 5; continue; fi
         log "screen $r: $(grep -oE 'text="[^"]+"' <<<"$ui" | tr '\n' ' ' | cut -c1-200)"
         $A exec-out screencap -p > "$OUT/screen-$r.png" 2>/dev/null
         b=$(grep -oE "text=\"($BUTTONS)\"[^>]*bounds=\"\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]\"" <<<"$ui" | head -1 | grep -oE '\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]')
@@ -1038,6 +1132,7 @@ case "$CMD" in
         serve_agent
         # reset applies the guest IMEI and build props, restarts, and waits for the IMEI
         reset_device
+        dialog_watch
         log "running and ready after ${SECONDS} s (/tmp/device-ready); docker exec -it <container> adb shell"
         tail -f /tmp/emulator.log
         ;;
