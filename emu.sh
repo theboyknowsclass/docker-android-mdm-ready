@@ -340,9 +340,13 @@ handle_dialogs() {
         fi
         tr '|' '\n' <<<"$t" > "$f.txt"
         log "saved $f.txt"
-        # then one RETRY (the details are a dialog or page over the error screen)
-        $A shell input keyevent KEYCODE_BACK; sleep 2
-        tap_text "$RETRY_BUTTONS" "$(ui_dump)" && log "error screen: tapped RETRY"
+        # then one RETRY: on the details view if it has one, else after Back (details as a dialog)
+        if tap_text "$RETRY_BUTTONS" "$ui"; then
+            log "error screen: tapped RETRY"
+        else
+            $A shell input keyevent KEYCODE_BACK; sleep 2
+            tap_text "$RETRY_BUTTONS" "$(ui_dump)" && log "error screen: tapped RETRY"
+        fi
         return 0
     fi
     return 1
