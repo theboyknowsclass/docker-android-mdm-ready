@@ -5,6 +5,8 @@ Release: add a `## X.Y.Z` section here, merge, then tag `vX.Y.Z` on main. CI pub
 
 ## Unreleased
 
+- `ERROR_TEXT` default also matches the Becrypt agent's "… unable to complete device registration." screen (seen on a real enrolment with an empty OTP).
+
 ## 1.2.1
 
 - Fix: on Android 14 the dialog watcher read a stale focused window and never answered "isn't responding" dialogs; it now reads `dumpsys window displays` (tested on 14/15/16 with forced crash and ANR dialogs, incl. System UI).

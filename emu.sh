@@ -280,7 +280,7 @@ no_role_holder() {
 
 # Android error dialogs and the DPC's error screen. Window titles are AOSP's own:
 # "Application Not Responding: <pkg>" (ANR) and "Application Error: <pkg>" (crash).
-ERROR_TEXT=${ERROR_TEXT:-Something went wrong|Something Went Wrong}
+ERROR_TEXT=${ERROR_TEXT:-Something went wrong|Something Went Wrong|unable to complete device registration}
 DETAILS_BUTTONS=${DETAILS_BUTTONS:-View details|View Details|VIEW DETAILS|Details|DETAILS|Show details}
 RETRY_BUTTONS=${RETRY_BUTTONS:-RETRY|Retry|Try again|TRY AGAIN}
 
