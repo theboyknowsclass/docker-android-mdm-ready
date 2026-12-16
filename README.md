@@ -1,6 +1,6 @@
 # docker-android-mdm-ready
 
-Android 14/15/16 emulator in Docker for QR (Device Owner) enrolment tests. Scans your QR, provisions, checks your DPC is Device Owner.
+Android 14/15/16/17 emulator in Docker for QR (Device Owner) enrolment tests. Scans your QR, provisions, checks your DPC is Device Owner.
 
 ## Run
 
@@ -28,7 +28,7 @@ docker run --rm --device /dev/kvm --cap-add NET_ADMIN --sysctl net.ipv6.conf.all
 
 | Tag | Moves? |
 |---|---|
-| `:android-<version>-X.Y.Z` | no, pin this (release, e.g. `android-14-1.0.0`; version 14, 15, 16) |
+| `:android-<version>-X.Y.Z` | no, pin this (release, e.g. `android-14-1.0.0`; version 14, 15, 16, 17) |
 | `:android-<version>-X.Y` | yes, with patch releases |
 | `:android-<version>-<sha>` | no, every main build |
 | `:<sha>` | no, Android 14 |
