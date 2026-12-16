@@ -3,8 +3,9 @@
 Versions follow SemVer: major = breaking run flags or env, minor = new features, patch = fixes.
 Release: add a `## X.Y.Z` section here, merge, then tag `vX.Y.Z` on main. CI publishes `android-NN-X.Y.Z` and `android-NN-X.Y` and creates the GitHub Release from this section.
 
-## Unreleased
+## 1.3.0
 
+- Faster set-up: after each provisioning/DPC screen, the next one is handled as soon as it shows (poll every `UI_POLL` s, default 1) instead of after a fixed 8 s / 5 s sleep. The limits are configurable: `TAP_WAIT` (default 8) and `STEP_WAIT` (default 5).
 - `ERROR_TEXT` default also matches the Becrypt agent's "… unable to complete device registration." screen (seen on a real enrolment with an empty OTP).
 
 ## 1.2.1
