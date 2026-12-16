@@ -307,6 +307,33 @@ tap_text() {
 
 ui_text() { grep -oE 'text="[^"]+"' <<<"$1" | cut -d'"' -f2 | paste -sd'|' -; }
 
+# wait_ui_change <ui xml> <max s>: polls every UI_POLL seconds until the screen's text differs from
+# <ui xml>, at most <max> seconds, so the next screen is handled as soon as it shows.
+wait_ui_change() {
+    local before end
+    before=$(ui_text "$1")
+    end=$(( $(date +%s) + $2 ))
+    while [ "$(date +%s)" -lt "$end" ]; do
+        sleep "${UI_POLL:-1}"
+        [ "$(ui_text "$(ui_dump)")" != "$before" ] && return 0
+    done
+    return 1
+}
+
+top_activity() {
+    $A shell dumpsys activity activities 2>/dev/null | grep -m1 topResumedActivity | grep -oE 'u0 [^ /]+' | cut -c4-
+}
+
+# wait_top_change <package> <max s>: polls every UI_POLL seconds until <package> is no longer in front.
+wait_top_change() {
+    local end=$(( $(date +%s) + $2 ))
+    while [ "$(date +%s)" -lt "$end" ]; do
+        sleep "${UI_POLL:-1}"
+        [ "$(top_activity)" != "$1" ] && return 0
+    done
+    return 1
+}
+
 # One check: ANR dialog -> "Wait"; crash dialog -> log it and "Close app"; the DPC's
 # "Something went wrong" -> log the screen, open its details, save them to $OUT, tap RETRY once
 # (the watcher handles each error screen once; e2e loops come back to it on later rounds).
@@ -860,14 +887,14 @@ owner_ok() {
 finalize_provisioning() {
     local rounds=${DPC_ROUNDS:-20} r ui b top sent=0 pkg=${DPC%%/*}
     for r in $(seq 1 "$rounds"); do
-        top=$($A shell dumpsys activity activities 2>/dev/null | grep -m1 topResumedActivity | grep -oE 'u0 [^ /]+' | cut -c4-)
+        top=$(top_activity)
         case "$top" in
             com.android.settings)
                 # the DPC asked for "modify system settings"
                 $A shell appops set "$pkg" WRITE_SETTINGS allow
                 $A shell input keyevent KEYCODE_BACK
                 log "granted $pkg WRITE_SETTINGS"
-                sleep 5
+                wait_top_change com.android.settings "${STEP_WAIT:-5}"
                 continue ;;
             "$pkg" | com.android.managedprovisioning) ;;
             *)
@@ -875,7 +902,7 @@ finalize_provisioning() {
                     log "finalize provisioning (the Setup Wizard's last step)"
                     $A shell am start -a android.app.action.PROVISION_FINALIZATION >/dev/null 2>&1
                     sent=1
-                    sleep 5
+                    wait_top_change "$top" "${STEP_WAIT:-5}"
                     continue
                 fi
                 log "DPC setup done (top: ${top:-none})"
@@ -891,7 +918,7 @@ finalize_provisioning() {
             $A shell input tap $(( ($1 + $3) / 2 )) $(( ($2 + $4) / 2 ))
             log "tapped $b"
         fi
-        sleep 8
+        wait_ui_change "$ui" "${TAP_WAIT:-8}"
     done
     log "provisioning or DPC setup still in front after $rounds rounds"
     return 1
@@ -922,7 +949,7 @@ tap_through() {
             $A shell input tap $(( ($1 + $3) / 2 )) $(( ($2 + $4) / 2 ))
             log "tapped $b"
         fi
-        sleep 8
+        wait_ui_change "$ui" "${TAP_WAIT:-8}"
     done
     owner_ok
 }

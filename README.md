@@ -66,6 +66,9 @@ Google's Setup Wizard QR reader (6 taps) is not built in; see [docs/SETUP-WIZARD
 | `FINALIZE` | `1` | `0` = stop at Device Owner |
 | `DPC_ROUNDS` | `20` | max DPC screens tapped while finalizing |
 | `DPC_BUTTONS` | common labels (NEXT, ALLOW, FINISH...) | extra DPC button labels (extended regex) |
+| `TAP_WAIT` | `8` | max seconds to wait for the next screen after each set-up screen (moves on as soon as the screen changes) |
+| `STEP_WAIT` | `5` | max seconds to wait for an app to leave the front after a step (settings grant, finalization) |
+| `UI_POLL` | `1` | seconds between screen checks during those waits |
 | `KEEP_RUNNING` | `0` | `1` = keep the device running after `e2e` passes |
 | `CA_CERTS_DIR` | `/work/ca-certs` | CA certs (`.crt/.pem/.cer/.der`) added to the **system** CA store on boot. e.g. `-v ./ca-certs:/work/ca-certs:ro` |
 | `PROV_ALLOW_OFFLINE` | `0` | `1` = QrProvisioner (the helper that starts provisioning from the decoded QR) adds `PROVISIONING_ALLOW_OFFLINE=true` to the provisioning intent (unless the QR sets it), so a failed role holder update does not stop provisioning. Only needed with `NO_ROLE_HOLDER=0` |
