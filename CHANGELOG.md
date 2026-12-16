@@ -3,6 +3,11 @@
 Versions follow SemVer: major = breaking run flags or env, minor = new features, patch = fixes.
 Release: add a `## X.Y.Z` section here, merge, then tag `vX.Y.Z` on main. CI publishes `android-NN-X.Y.Z` and `android-NN-X.Y` and creates the GitHub Release from this section.
 
+## 1.4.0
+
+- Scanner app looks like a phone's own QR scanner (it shows in e2e recordings): no title bar, camera picture at its real aspect ratio (no longer stretched), dimmed surround with a viewfinder frame, "Scan QR code" title and hint, and a green frame with a tick and "QR code scanned" once read. The decoded JSON is no longer shown on screen (still in `files/qr.txt` and logcat). No animation, so scanning is as fast as before.
+- `scan` also saves the scanner's screen to `work/out/scanner-screen.png`; `FRAME_LOG=1` logs it as base64 too.
+
 ## 1.3.0
 
 - Faster set-up: after each provisioning/DPC screen, the next one is handled as soon as it shows (poll every `UI_POLL` s, default 1) instead of after a fixed 8 s / 5 s sleep. The limits are configurable: `TAP_WAIT` (default 8) and `STEP_WAIT` (default 5).
