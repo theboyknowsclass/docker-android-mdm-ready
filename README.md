@@ -103,7 +103,7 @@ Random per start. Set any to fix it:
 ## Build
 
 ```sh
-docker build -t mdm-emu:base .   # Android 14; 15: --build-arg API=35 --build-arg UPDATE_EMULATOR=1; 16: API=36
+docker build -t mdm-emu:base .   # Android 14; 15: --build-arg API=35 --build-arg UPDATE_EMULATOR=1; 16: API=36; 17: API=37
 docker run --device /dev/kvm --name bake mdm-emu:base bake
 docker commit --change 'CMD ["e2e"]' bake mdm-emu:ready
 docker rm bake

@@ -18,8 +18,8 @@ ENV ANDROID_AVD_HOME=/opt/avd \
     WORK=/work \
     MT=/opt/mdmtest
 
-# API level of the Android system image: 34 = Android 14, 35 = 15, 36 = 16. The base image only ships
-# Android 14, so 35 and 36 install their system image with sdkmanager and need UPDATE_EMULATOR=1.
+# API level of the Android system image: 34 = Android 14, 35 = 15, 36 = 16, 37 = 17. The base image only ships
+# Android 14, so 35 and up install their system image with sdkmanager and need UPDATE_EMULATOR=1.
 ARG API=34
 ARG SYSIMG="system-images;android-${API};google_apis;x86_64"
 ARG DEVICE=pixel_6
