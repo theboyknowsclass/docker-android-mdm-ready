@@ -2,6 +2,7 @@ package dev.mdmready.qrscan;
 
 import android.app.Activity;
 import android.content.Context;
+import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
@@ -70,6 +71,9 @@ public class ScanActivity extends Activity implements TextureView.SurfaceTexture
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        // The manifest's configChanges keep this one instance through the config changes the emulator
+        // sends soon after boot; a new instance would lose the "scanned" state (and delete qr.txt).
+        Log.i(TAG, "created" + (state != null ? " (recreated)" : ""));
         hints.put(DecodeHintType.TRY_HARDER, Boolean.TRUE);
         hints.put(DecodeHintType.CHARACTER_SET, "UTF-8");
         getWindow().setStatusBarColor(BACKGROUND);
@@ -260,6 +264,12 @@ public class ScanActivity extends Activity implements TextureView.SurfaceTexture
             camera.release();
             camera = null;
         }
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration c) {
+        super.onConfigurationChanged(c);
+        Log.i(TAG, "configuration changed, kept the activity: " + c);
     }
 
     @Override

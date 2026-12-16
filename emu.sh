@@ -975,7 +975,7 @@ scan_qr() {
         sleep 2
         $A logcat -d -s QRSCAN | grep -q RESULT && { ok=1; break; }
     done
-    $A logcat -d -s QRSCAN | grep -E 'preview|luma|saved' | tail -6 | cut -c1-200
+    $A logcat -d -s QRSCAN | grep -E 'created|configuration|preview|luma|saved' | tail -8 | cut -c1-200
     $A exec-out screencap -p > "$OUT/scanner-screen.png" 2>/dev/null
     $A shell "cat /data/data/$SCANNER/files/frame.png > /data/local/tmp/frame.png" 2>/dev/null
     $A exec-out cat /data/local/tmp/frame.png > "$OUT/camera-frame.png" 2>/dev/null
