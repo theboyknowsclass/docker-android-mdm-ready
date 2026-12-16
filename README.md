@@ -1,6 +1,6 @@
 # docker-android-mdm-ready
 
-Android 14/15/16 emulator in Docker for QR (Device Owner) enrolment tests. Scans your QR, provisions, checks your DPC is Device Owner.
+Android 14/15/16/17 emulator in Docker for QR (Device Owner) enrolment tests. Scans your QR, provisions, checks your DPC is Device Owner.
 
 ## Run
 
@@ -28,7 +28,7 @@ docker run --rm --device /dev/kvm --cap-add NET_ADMIN --sysctl net.ipv6.conf.all
 
 | Tag | Moves? |
 |---|---|
-| `:android-<version>-X.Y.Z` | no, pin this (release, e.g. `android-14-1.0.0`; version 14, 15, 16) |
+| `:android-<version>-X.Y.Z` | no, pin this (release, e.g. `android-14-1.0.0`; version 14, 15, 16, 17) |
 | `:android-<version>-X.Y` | yes, with patch releases |
 | `:android-<version>-<sha>` | no, every main build |
 | `:<sha>` | no, Android 14 |
@@ -103,7 +103,7 @@ Random per start. Set any to fix it:
 ## Build
 
 ```sh
-docker build -t mdm-emu:base .   # Android 14; 15: --build-arg API=35 --build-arg UPDATE_EMULATOR=1; 16: API=36
+docker build -t mdm-emu:base .   # Android 14; 15: --build-arg API=35 --build-arg UPDATE_EMULATOR=1; 16: API=36; 17: API=37.0
 docker run --device /dev/kvm --name bake mdm-emu:base bake
 docker commit --change 'CMD ["e2e"]' bake mdm-emu:ready
 docker rm bake

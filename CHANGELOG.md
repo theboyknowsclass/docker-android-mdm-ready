@@ -3,6 +3,10 @@
 Versions follow SemVer: major = breaking run flags or env, minor = new features, patch = fixes.
 Release: add a `## X.Y.Z` section here, merge, then tag `vX.Y.Z` on main. CI publishes `android-NN-X.Y.Z` and `android-NN-X.Y` and creates the GitHub Release from this section.
 
+## 1.5.0
+
+- Android 17 image (API 37.0): `android-17-X.Y.Z`. Later 17 builds (37.1+) only ship 16 KB-page system images, so 37.0 is used.
+
 ## 1.4.0
 
 - Scanner app looks like a phone's own QR scanner (it shows in e2e recordings): no title bar, camera picture at its real aspect ratio (no longer stretched), dimmed surround with a viewfinder frame, "Scan QR code" title and hint, and a green frame with a tick and "QR code scanned" once read. The decoded JSON is no longer shown on screen (still in `files/qr.txt` and logcat). No animation, so scanning is as fast as before.

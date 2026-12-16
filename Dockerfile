@@ -1,6 +1,6 @@
 # Ready-to-test Android emulator for QR (Device Owner) enrolment tests.
 #
-# Contents: Android 14/15/16 (build arg API) google_apis x86_64 AVD "mdmtest", the test QR scanner app, the provisioning
+# Contents: Android 14/15/16/17 (build arg API) google_apis x86_64 AVD "mdmtest", the test QR scanner app, the provisioning
 # helper (QrProvisioner) and emu.sh, which boots the emulator with /work/qr.png as the back camera picture.
 #
 # The image build needs no KVM. Rooting the system image and disabling GoogleSdkSetup has to run
@@ -18,8 +18,8 @@ ENV ANDROID_AVD_HOME=/opt/avd \
     WORK=/work \
     MT=/opt/mdmtest
 
-# API level of the Android system image: 34 = Android 14, 35 = 15, 36 = 16. The base image only ships
-# Android 14, so 35 and 36 install their system image with sdkmanager and need UPDATE_EMULATOR=1.
+# API level of the Android system image: 34 = Android 14, 35 = 15, 36 = 16, 37.0 = 17 (37.1+ are 16 KB-page images only). The base image only ships
+# Android 14, so 35 and up install their system image with sdkmanager and need UPDATE_EMULATOR=1.
 ARG API=34
 ARG SYSIMG="system-images;android-${API};google_apis;x86_64"
 ARG DEVICE=pixel_6

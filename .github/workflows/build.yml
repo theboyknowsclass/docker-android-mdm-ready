@@ -24,6 +24,7 @@ jobs:
           - { android: "14", api: "34", update_emulator: "0" }
           - { android: "15", api: "35", update_emulator: "1" }
           - { android: "16", api: "36", update_emulator: "1" }
+          - { android: "17", api: "37.0", update_emulator: "1" }
     steps:
       - uses: actions/checkout@v5
 
