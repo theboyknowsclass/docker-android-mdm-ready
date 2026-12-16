@@ -93,7 +93,7 @@ jobs:
       - name: Scan retries a larger size when the first one does not decode
         run: |
           docker run --rm --device /dev/kvm --cap-add NET_ADMIN --sysctl net.ipv6.conf.all.disable_ipv6=0 \
-            -e CAM_SIZES="300 1000" -v "$PWD/scan-work:/work" mdm-emu:ready scan 2>&1 | tee retry.log
+            -e CAM_SIZES="300 1000" -e FRAME_LOG=1 -v "$PWD/scan-work:/work" mdm-emu:ready scan 2>&1 | tee retry.log
           grep -q "retrying with CAM_SIZE=1000" retry.log
           grep -q "PASS: QR decoded" retry.log
 

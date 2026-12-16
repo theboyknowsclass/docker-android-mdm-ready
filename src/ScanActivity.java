@@ -1,14 +1,26 @@
 package dev.mdmready.qrscan;
 
 import android.app.Activity;
+import android.content.Context;
 import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Matrix;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.RectF;
 import android.graphics.SurfaceTexture;
+import android.graphics.Typeface;
 import android.hardware.Camera;
 import android.os.Bundle;
 import android.util.Base64;
 import android.util.Log;
+import android.util.TypedValue;
+import android.view.Gravity;
 import android.view.TextureView;
+import android.view.View;
 import android.widget.FrameLayout;
+import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import com.google.zxing.Binarizer;
@@ -33,12 +45,21 @@ import java.util.Map;
  * Test-only QR scanner: reads frames from the back camera (the emulator's
  * virtual scene) and decodes the first QR code it sees with ZXing.
  * The decoded text goes to files/qr.txt and to logcat as QRSCAN RESULT:<base64>.
+ * The screen looks like a phone's own scanner (it shows in e2e recordings): the camera picture at its
+ * real aspect ratio, a viewfinder frame, a title and hint, and a "scanned" state. It has no animation,
+ * so drawing never competes with decoding (both run on the main thread).
  */
 public class ScanActivity extends Activity implements TextureView.SurfaceTextureListener, Camera.PreviewCallback {
     private static final String TAG = "QRSCAN";
     private static final double[] SCALES = {1.0, 0.75, 0.6, 0.9};
+    private static final int BACKGROUND = 0xFF101214;
+    private static final int GREEN = 0xFF34C759;
+    private static final int RED = 0xFFFF6B6B;
     private Camera camera;
-    private TextView status;
+    private TextureView preview;
+    private Viewfinder viewfinder;
+    private TextView title;
+    private TextView hint;
     private final QRCodeReader reader = new QRCodeReader();
     private final Map<DecodeHintType, Object> hints = new EnumMap<>(DecodeHintType.class);
     private int width;
@@ -51,15 +72,29 @@ public class ScanActivity extends Activity implements TextureView.SurfaceTexture
         super.onCreate(state);
         hints.put(DecodeHintType.TRY_HARDER, Boolean.TRUE);
         hints.put(DecodeHintType.CHARACTER_SET, "UTF-8");
+        getWindow().setStatusBarColor(BACKGROUND);
+        getWindow().setNavigationBarColor(BACKGROUND);
         FrameLayout root = new FrameLayout(this);
-        TextureView preview = new TextureView(this);
+        root.setBackgroundColor(BACKGROUND);
+        preview = new TextureView(this);
         preview.setSurfaceTextureListener(this);
-        status = new TextView(this);
-        status.setText("Scanning...");
-        status.setTextColor(0xFFFFFF00);
-        status.setBackgroundColor(0x80000000);
+        viewfinder = new Viewfinder(this);
         root.addView(preview);
-        root.addView(status);
+        root.addView(viewfinder);
+
+        LinearLayout top = new LinearLayout(this);
+        top.setOrientation(LinearLayout.VERTICAL);
+        top.setGravity(Gravity.CENTER_HORIZONTAL);
+        top.setPadding(dp(24), dp(40), dp(24), 0);
+        title = text(24, Color.WHITE, Typeface.BOLD);
+        title.setText("Scan QR code");
+        hint = text(15, 0xFFB8BEC6, Typeface.NORMAL);
+        hint.setText("Hold the QR code inside the frame");
+        hint.setPadding(0, dp(8), 0, 0);
+        top.addView(title);
+        top.addView(hint);
+        root.addView(top, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP));
         setContentView(root);
         new File(getFilesDir(), "qr.txt").delete();
         new File(getFilesDir(), "frame.png").delete();
@@ -85,12 +120,15 @@ public class ScanActivity extends Activity implements TextureView.SurfaceTexture
             width = best.width;
             height = best.height;
             Log.i(TAG, "camera open, preview " + width + "x" + height);
+            fitPreview(w, h);
             camera.setPreviewTexture(texture);
             camera.setPreviewCallback(this);
             camera.startPreview();
         } catch (Exception e) {
             Log.e(TAG, "camera failed", e);
-            status.setText("Camera failed: " + e);
+            title.setText("Camera not available");
+            hint.setText(String.valueOf(e.getMessage()));
+            hint.setTextColor(RED);
         }
     }
 
@@ -136,7 +174,10 @@ public class ScanActivity extends Activity implements TextureView.SurfaceTexture
                 out.write(bytes);
             }
             Log.i(TAG, "RESULT:" + Base64.encodeToString(bytes, Base64.NO_WRAP));
-            status.setText("QR after " + frames + " frames:\n" + text);
+            Log.i(TAG, "QR after " + frames + " frames");
+            title.setText("QR code scanned");
+            hint.setText("Starting device set-up\u2026");
+            viewfinder.setDone();
         } catch (Exception e) {
             Log.e(TAG, "frame " + frames + " failed", e);
         }
@@ -223,6 +264,119 @@ public class ScanActivity extends Activity implements TextureView.SurfaceTexture
 
     @Override
     public void onSurfaceTextureSizeChanged(SurfaceTexture t, int w, int h) {
+        fitPreview(w, h);
+    }
+
+    // The camera picture at its own aspect ratio, centred in the view (a TextureView stretches it to
+    // fill by default, which made the QR look tall and thin); the viewfinder sits on the same picture.
+    private void fitPreview(int viewW, int viewH) {
+        if (width == 0 || height == 0 || viewW == 0 || viewH == 0) {
+            return;
+        }
+        float scale = Math.min((float) viewW / width, (float) viewH / height);
+        float shownW = width * scale, shownH = height * scale;
+        Matrix m = new Matrix();
+        m.setScale(shownW / viewW, shownH / viewH, viewW / 2f, viewH / 2f);
+        preview.setTransform(m);
+        float left = (viewW - shownW) / 2, top = (viewH - shownH) / 2;
+        viewfinder.setPicture(new RectF(left, top, left + shownW, top + shownH));
+    }
+
+    private int dp(float v) {
+        return Math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics()));
+    }
+
+    private TextView text(float sp, int colour, int style) {
+        TextView t = new TextView(this);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
+        t.setTextColor(colour);
+        t.setTypeface(Typeface.create("sans-serif", style));
+        t.setGravity(Gravity.CENTER_HORIZONTAL);
+        return t;
+    }
+
+    /** Dims everything but a square frame on the camera picture; corner marks turn green with a tick when scanned. */
+    private static final class Viewfinder extends View {
+        private final Paint scrim = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint corners = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint tick = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path path = new Path();
+        private final RectF frame = new RectF();
+        private final float density;
+        private RectF picture;
+        private boolean done;
+
+        Viewfinder(Context c) {
+            super(c);
+            density = c.getResources().getDisplayMetrics().density;
+            scrim.setColor(0x99000000);
+            corners.setStyle(Paint.Style.STROKE);
+            corners.setStrokeWidth(4 * density);
+            corners.setStrokeCap(Paint.Cap.ROUND);
+            corners.setStrokeJoin(Paint.Join.ROUND);
+            corners.setColor(Color.WHITE);
+            fill.setColor(GREEN);
+            tick.setStyle(Paint.Style.STROKE);
+            tick.setStrokeWidth(6 * density);
+            tick.setStrokeCap(Paint.Cap.ROUND);
+            tick.setStrokeJoin(Paint.Join.ROUND);
+            tick.setColor(Color.WHITE);
+        }
+
+        void setPicture(RectF r) {
+            picture = r;
+            invalidate();
+        }
+
+        void setDone() {
+            done = true;
+            corners.setColor(GREEN);
+            invalidate();
+        }
+
+        @Override
+        protected void onDraw(Canvas c) {
+            int w = getWidth(), h = getHeight();
+            // Before the camera opens: a centred frame, so the screen never shows without one.
+            RectF p = picture != null ? picture : new RectF(0, 0, w, h);
+            float side = Math.min(p.width(), p.height()) * 0.92f;
+            frame.set(p.centerX() - side / 2, p.centerY() - side / 2, p.centerX() + side / 2, p.centerY() + side / 2);
+            float radius = 20 * density;
+
+            path.reset();
+            path.setFillType(Path.FillType.EVEN_ODD);
+            path.addRect(0, 0, w, h, Path.Direction.CW);
+            path.addRoundRect(frame, radius, radius, Path.Direction.CW);
+            c.drawPath(path, scrim);
+
+            float len = side * 0.16f;
+            float l = frame.left, t = frame.top, r = frame.right, b = frame.bottom, d = radius * 2;
+            path.reset();
+            path.moveTo(l, t + len);
+            path.arcTo(l, t, l + d, t + d, 180, 90, false);
+            path.lineTo(l + len, t);
+            path.moveTo(r - len, t);
+            path.arcTo(r - d, t, r, t + d, 270, 90, false);
+            path.lineTo(r, t + len);
+            path.moveTo(r, b - len);
+            path.arcTo(r - d, b - d, r, b, 0, 90, false);
+            path.lineTo(r - len, b);
+            path.moveTo(l + len, b);
+            path.arcTo(l, b - d, l + d, b, 90, 90, false);
+            path.lineTo(l, b - len);
+            c.drawPath(path, corners);
+
+            if (done) {
+                float cx = frame.centerX(), cy = frame.centerY(), cr = 36 * density;
+                c.drawCircle(cx, cy, cr, fill);
+                path.reset();
+                path.moveTo(cx - cr * 0.42f, cy + cr * 0.02f);
+                path.lineTo(cx - cr * 0.12f, cy + cr * 0.32f);
+                path.lineTo(cx + cr * 0.44f, cy - cr * 0.28f);
+                c.drawPath(path, tick);
+            }
+        }
     }
 
     @Override

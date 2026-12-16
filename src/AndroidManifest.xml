@@ -3,7 +3,7 @@
     <uses-sdk android:minSdkVersion="30" android:targetSdkVersion="34" />
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
-    <application android:label="QR Scan (test)">
+    <application android:label="QR Scanner" android:theme="@android:style/Theme.Material.NoActionBar">
         <activity android:name=".ScanActivity" android:exported="true" android:screenOrientation="portrait">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

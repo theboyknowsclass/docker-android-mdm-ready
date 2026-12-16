@@ -47,7 +47,7 @@ Releases follow SemVer: major = breaking run flags or env, minor = new features,
 | `start` | boot, reset, apply identity, wait for IMEI, keep running |
 | `qr <png> [scan]` | with `start` running (`docker exec <c> /opt/mdmtest/emu.sh qr /work/qr2.png`): put a QR on the camera, writes `/tmp/qr-loaded`; `scan` also decodes it |
 | `ids` | apply identity, print what Android reports |
-| `scan` | decode `qr.png` only (`work/out/camera-frame.png`) |
+| `scan` | decode `qr.png` only (`work/out/camera-frame.png`, `work/out/scanner-screen.png`) |
 | `bake` | image preparation (build only) |
 
 Google's Setup Wizard QR reader (6 taps) is not built in; see [docs/SETUP-WIZARD.md](docs/SETUP-WIZARD.md) to add it by hand.
@@ -62,7 +62,7 @@ Google's Setup Wizard QR reader (6 taps) is not built in; see [docs/SETUP-WIZARD
 | `CAM_CANVAS` | `2000` | camera canvas size |
 | `CAM_XOFF` | `-447` | x offset |
 | `CAM_CANVAS_W` / `CAM_CANVAS_H` | `CAM_CANVAS` | canvas width / height |
-| `FRAME_LOG` | `0` | `1` = log the camera frame as base64 |
+| `FRAME_LOG` | `0` | `1` = log the camera frame and the scanner screen as base64 |
 | `FINALIZE` | `1` | `0` = stop at Device Owner |
 | `DPC_ROUNDS` | `20` | max DPC screens tapped while finalizing |
 | `DPC_BUTTONS` | common labels (NEXT, ALLOW, FINISH...) | extra DPC button labels (extended regex) |

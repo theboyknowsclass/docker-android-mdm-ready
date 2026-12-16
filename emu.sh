@@ -961,8 +961,9 @@ report() {
 }
 
 # Scan /work/qr.png with the test scanner app (it is on the back camera since boot); the decoded text
-# goes to $OUT/decoded.json. $OUT/camera-frame.png is what the camera delivered, for debugging;
-# FRAME_LOG=1 also prints it base64-encoded to the log (for CI, where files are hard to reach).
+# goes to $OUT/decoded.json. $OUT/camera-frame.png is what the camera delivered, for debugging, and
+# $OUT/scanner-screen.png the scanner's screen at the end; FRAME_LOG=1 also prints both base64-encoded
+# to the log (for CI, where files are hard to reach).
 scan_qr() {
     local ok=0
     log "scan with the test scanner app"
@@ -975,6 +976,7 @@ scan_qr() {
         $A logcat -d -s QRSCAN | grep -q RESULT && { ok=1; break; }
     done
     $A logcat -d -s QRSCAN | grep -E 'preview|luma|saved' | tail -6 | cut -c1-200
+    $A exec-out screencap -p > "$OUT/scanner-screen.png" 2>/dev/null
     $A shell "cat /data/data/$SCANNER/files/frame.png > /data/local/tmp/frame.png" 2>/dev/null
     $A exec-out cat /data/local/tmp/frame.png > "$OUT/camera-frame.png" 2>/dev/null
     if [ "${FRAME_LOG:-0}" = 1 ] && [ -s "$OUT/camera-frame.png" ]; then
@@ -982,6 +984,12 @@ scan_qr() {
         base64 -w 0 "$OUT/camera-frame.png"
         echo
         echo "-----END CAMERA FRAME-----"
+    fi
+    if [ "${FRAME_LOG:-0}" = 1 ] && [ -s "$OUT/scanner-screen.png" ]; then
+        echo "-----BEGIN SCANNER SCREEN-----"
+        base64 -w 0 "$OUT/scanner-screen.png"
+        echo
+        echo "-----END SCANNER SCREEN-----"
     fi
     if [ "$ok" != 1 ]; then
         log "scanner did not decode the QR at CAM_SIZE=$CAM_SIZE in 90 s (camera picture: $OUT/camera-frame.png)"
