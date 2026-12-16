@@ -629,12 +629,14 @@ start_emu() {
     case "$CMD" in bake*|scan) ;; *) [ -z "${SYSTEM_READY:-}" ] && [ ! -e "$ANDROID_AVD_HOME/$AVD.avd/userdata-qemu.img.qcow2" ] && fresh=1 ;; esac
     log "booting $AVD, back camera $cam, $EMU_CORES cores"
     # Serial: -android-serialno aborts in emulator 37.2 (its own check regex is invalid), so it goes on
-    # the kernel command line, which init reads before the emulator's bootconfig.
+    # the kernel command line, which init reads before the emulator's bootconfig. Android 17 (API 37+)
+    # no longer takes androidboot.* from the command line, so it gets -android-serialno.
+    local serial_args=(-qemu -append "androidboot.serialno=$DEVICE_SERIAL")
+    [ "${ANDROID_API%%.*}" -ge 37 ] 2>/dev/null && serial_args=(-android-serialno "$DEVICE_SERIAL")
     setsid nohup emulator -avd "$AVD" -writable-system $window -no-audio -no-boot-anim -cores "$EMU_CORES" \
         -no-snapshot-load -no-snapshot-save -gpu swiftshader_indirect -accel on \
         -camera-back "$cam" -phone-number "${DEVICE_PHONE#+}" -modem-simulator-port "$MODEM_PORT" \
-        -qemu -append "androidboot.serialno=$DEVICE_SERIAL" \
-        > /tmp/emulator.log 2>&1 < /dev/null &
+        "${serial_args[@]}" > /tmp/emulator.log 2>&1 < /dev/null &
     if [ "$fresh" = 1 ] && early_overlay; then
         SYSTEM_READY=early
         log "fresh /data: system overlay set up during boot, rebooting once"
