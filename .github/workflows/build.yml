@@ -20,11 +20,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # api = system image platform ("android-" prefix keeps 37.0 a string: Actions turns "37.0" into 37); android 14 also gets :latest and :<sha>
-          - { android: "14", api: "android-34", update_emulator: "0" }
-          - { android: "15", api: "android-35", update_emulator: "1" }
-          - { android: "16", api: "android-36", update_emulator: "1" }
-          - { android: "17", api: "android-37.0", update_emulator: "1" }
+          # api = system image API level; android 14 also gets :latest and :<sha>
+          - { android: "14", api: "34", update_emulator: "0" }
+          - { android: "15", api: "35", update_emulator: "1" }
+          - { android: "16", api: "36", update_emulator: "1" }
+          - { android: "17", api: "37.0", update_emulator: "1" }
     steps:
       - uses: actions/checkout@v5
 
@@ -41,7 +41,7 @@ jobs:
           ls -l /dev/kvm
 
       - name: Build base image
-        run: A='${{ matrix.api }}'; docker build --build-arg API=${A#android-} --build-arg UPDATE_EMULATOR=${{ matrix.update_emulator }} -t mdm-emu:base .
+        run: docker build --build-arg API=${{ matrix.api }} --build-arg UPDATE_EMULATOR=${{ matrix.update_emulator }} -t mdm-emu:base .
 
       - name: Bake (boots the emulator once, roots it, installs the scanner)
         run: docker run --device /dev/kvm --name bake mdm-emu:base bake
