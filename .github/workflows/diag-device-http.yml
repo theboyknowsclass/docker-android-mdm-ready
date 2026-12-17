@@ -17,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        fix: [compat, grant, flag, appops]
+        fix: [appops-uid, aflags, none]
     env:
       IMG: theboyknowsclass/docker-android-mdm-ready:android-17-1.5.0
       RUN: --device /dev/kvm --cap-add NET_ADMIN --sysctl net.ipv6.conf.all.disable_ipv6=0 --network t
@@ -36,6 +36,7 @@ jobs:
           gh release download -R googlesamples/android-testdpc -p '*.apk' -D dl
           cp "$(ls dl/*.apk | head -1)" work/agent.apk
           docker network create t
+          mkdir -p srv && cp work/agent.apk srv/agent.apk && docker run -d --name es --network t -v "$PWD/srv:/srv:ro" -w /srv python:3.12-slim python -m http.server 8080
           docker run -d --name dev $RUN -v "$PWD/work:/work" "$IMG" start
           for i in $(seq 1 60); do docker exec dev test -f /tmp/device-ready && break; sleep 10; done
           docker exec dev test -f /tmp/device-ready
@@ -50,24 +51,33 @@ jobs:
             echo "== $p"; $S "dumpsys package $p | grep -iE 'userId=|sharedUser|LOCAL_NETWORK|pkgFlags|privateFlags' | head -12" || true
           done
           $S 'dumpsys permission android.permission.ACCESS_LOCAL_NETWORK 2>/dev/null | head -20; pm list permissions -f 2>/dev/null | grep -A6 ACCESS_LOCAL_NETWORK' || true
-          $S 'cmd connectivity help 2>/dev/null | grep -iE -A3 "local|restrict" | head -40' || true
+          $S 'cmd connectivity 2>&1 | grep -iE -B1 -A2 "local" | head -40' || true
+          $S 'aflags list 2>/dev/null | grep -iE "local_net|lnp" | head' || true
+          $S 'ls /sys/fs/bpf /sys/fs/bpf/netd_shared 2>/dev/null | grep -iE "local|perm" ' || true
+          $S 'cmd package list packages -U | grep -E "providers.downloads|managedprovisioning"' || true
+          $S 'appops get --uid com.android.providers.downloads ACCESS_LOCAL_NETWORK; appops get --uid com.android.shell ACCESS_LOCAL_NETWORK' || true
           $S 'device_config list android_core_networking 2>/dev/null | head -60' || true
           $S 'cmd netpolicy 2>/dev/null | head -5; dumpsys connectivity | grep -iE "local.?network|LNP" | grep -v NetworkRequest | head -20' || true
       - name: HTTP to 10.0.2.2 per uid, before and after the fix
         run: |
           set +e
           S="docker exec dev adb -s emulator-5554 shell"
-          DUID=$($S "dumpsys package com.android.providers.downloads | grep -m1 -oE 'userId=[0-9]+' | cut -d= -f2" | tr -d '\r')
-          MUID=$($S "dumpsys package com.android.managedprovisioning | grep -m1 -oE 'userId=[0-9]+' | cut -d= -f2" | tr -d '\r')
+          DUID=$($S "dumpsys package com.android.providers.downloads | grep -m1 -oE '(userId|appId)=[0-9]+' | cut -d= -f2" | tr -d '\r')
+          MUID=$($S "dumpsys package com.android.managedprovisioning | grep -m1 -oE '(userId|appId)=[0-9]+' | cut -d= -f2" | tr -d '\r')
           echo "downloads uid=$DUID managedprovisioning uid=$MUID"
           probe() { for u in shell $DUID $MUID 10999; do
-            echo "  as $u: $($S "su $u sh -c 'CLASSPATH=/data/local/tmp/http.dex app_process / HttpCheck http://10.0.2.2:8099/agent.apk'" 2>&1 | tr -d '\r' | tail -1)"; done; }
+            for url in http://10.0.2.2:8099/agent.apk http://es:8080/agent.apk http://connectivitycheck.gstatic.com/generate_204; do
+            echo "  as $u $url: $($S "su $u sh -c 'CLASSPATH=/data/local/tmp/http.dex app_process / HttpCheck $url 0'" 2>&1 | tr -d '\r' | tail -1)"; done; done; }
           echo "== before"; probe
           case "${{ matrix.fix }}" in
-            compat) for p in com.android.providers.downloads com.android.managedprovisioning; do $S "am compat disable RESTRICT_LOCAL_NETWORK $p"; done ;;
-            grant)  for p in com.android.providers.downloads com.android.managedprovisioning; do $S "pm grant $p android.permission.ACCESS_LOCAL_NETWORK"; done ;;
-            flag)   $S 'device_config override android_core_networking android.permission.flags.access_local_network_permission_enabled false; device_config put android_core_networking android.permission.flags.access_local_network_permission_enabled false; device_config override android_core_networking com.android.net.flags.restrict_local_network false' ;;
-            appops) for p in com.android.providers.downloads com.android.managedprovisioning; do $S "appops set $p ACCESS_LOCAL_NETWORK allow; appops get $p ACCESS_LOCAL_NETWORK"; done ;;
+            appops-uid) for p in com.android.providers.downloads com.android.managedprovisioning; do $S "appops set --uid $p ACCESS_LOCAL_NETWORK allow; appops get --uid $p ACCESS_LOCAL_NETWORK"; done
+               $S "appops set --uid 10999 ACCESS_LOCAL_NETWORK allow" ;;
+            aflags) $S 'aflags disable android.permission.flags.access_local_network_permission_enabled 2>&1; aflags list 2>/dev/null | grep -i access_local_network'
+               $S reboot; sleep 20; docker exec dev adb -s emulator-5554 wait-for-device
+               for i in $(seq 1 60); do [ "$($S getprop sys.boot_completed | tr -d '\r')" = 1 ] && break; sleep 3; done; sleep 15
+               docker exec dev adb -s emulator-5554 root; sleep 5
+               $S 'aflags list 2>/dev/null | grep -i access_local_network' ;;
+            none) ;;
           esac
           $S 'am force-stop com.android.providers.downloads; am force-stop com.android.managedprovisioning'
           sleep 5
@@ -75,6 +85,7 @@ jobs:
           for p in com.android.providers.downloads com.android.managedprovisioning; do $S "dumpsys package $p | grep -iE 'LOCAL_NETWORK'"; done
           true
       - name: Real provisioning download from 10.0.2.2 after the fix
+        if: matrix.fix != 'aflags'
         run: |
           set +e
           S="docker exec dev adb -s emulator-5554 shell"
