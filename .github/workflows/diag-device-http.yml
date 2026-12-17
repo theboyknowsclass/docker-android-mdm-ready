@@ -1,0 +1,112 @@
+name: diag-device-http
+
+# Temporary: find why device-side HTTP to another container stalls on Android 17 (published 1.5.0 images).
+on:
+  push:
+    branches: [claude/a17-device-http]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  diag:
+    name: diag (Android ${{ matrix.android }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        android: ["16", "17"]
+    env:
+      IMG: theboyknowsclass/docker-android-mdm-ready:android-${{ matrix.android }}-1.5.0
+      RUN: --device /dev/kvm --cap-add NET_ADMIN --sysctl net.ipv6.conf.all.disable_ipv6=0 --network t
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Free disk, KVM
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - name: Pull image, TestDPC, servers
+        run: |
+          docker pull -q "$IMG"
+          mkdir -p srv work
+          gh release download -R googlesamples/android-testdpc -p '*.apk' -D dl
+          ls -la dl
+          cp "$(ls dl/*.apk | head -1)" srv/testdpc.apk
+          cp srv/testdpc.apk work/agent.apk
+          head -c 22000000 /dev/urandom > srv/big.bin
+          docker network create t
+          docker run -d --name es --network t -v "$PWD/srv:/srv:ro" -w /srv python:3.12-slim python -m http.server 8080
+          sleep 3
+          docker run --rm --network t curlimages/curl -s -o /dev/null -w 'from another container: %{size_download} bytes %{time_total}s\n' http://es:8080/big.bin
+          pip install -q qrcode pillow
+      - name: Start device
+        run: |
+          docker run -d --name dev $RUN -v "$PWD/work:/work" "$IMG" start
+          for i in $(seq 1 60); do docker exec dev test -f /tmp/device-ready && break; sleep 10; done
+          docker logs dev 2>&1 | tail -5
+          docker exec dev test -f /tmp/device-ready
+      - name: Device-side network facts
+        run: |
+          S="docker exec dev adb -s emulator-5554 shell"
+          $S 'getprop ro.build.version.sdk; getprop ro.build.version.release; ip addr; ip route; ip -6 route | head; settings get global http_proxy; getprop | grep -iE "dns|proxy|mtu|lnp|local_net" | head -20'
+          docker exec dev sh -c 'emulator -version | head -1; cat /etc/resolv.conf; ip addr; ip link'
+          $S 'dumpsys connectivity | grep -iE "local.?net|lnp|mtu" | head -30' || true
+          $S 'pm list permissions -g 2>/dev/null | grep -iE "LOCAL_NETWORK"' || true
+          for p in com.android.managedprovisioning com.android.providers.downloads com.android.shell com.afwsamples.testdpc; do
+            echo "== $p"; $S "dumpsys package $p | grep -iE 'LOCAL_NETWORK|targetSdk|userId=' | head -8" || true
+          done
+          $S 'device_config list 2>/dev/null | grep -iE "local_net|lnp" | head -20' || true
+          $S 'cmd connectivity help 2>/dev/null | grep -iE -B1 -A2 "local" | head -30' || true
+      - name: Device-side HTTP (shell uid)
+        run: |
+          set +e
+          S="docker exec dev adb -s emulator-5554 shell"
+          ESIP=$(docker inspect -f '{{(index .NetworkSettings.Networks "t").IPAddress}}' es); echo "es ip $ESIP"
+          docker cp src/HttpCheck.java dev:/tmp/HttpCheck.java
+          docker exec dev bash -c 'cd /tmp && BT=$(ls -d /opt/android/build-tools/* | sort -V | tail -1) && mkdir -p hobj && javac --release 11 -nowarn -d hobj HttpCheck.java && $BT/d8 --min-api 30 --output hobj hobj/HttpCheck.class && adb -s emulator-5554 push hobj/classes.dex /data/local/tmp/http.dex'
+          docker exec dev bash -c 'cd /work && cp /work/agent.apk /tmp/x 2>/dev/null; pgrep -f "http.server 8099" || (nohup python3 -m http.server 8099 >/tmp/http.log 2>&1 &); sleep 2'
+          for u in http://10.0.2.2:8099/agent.apk http://es:8080/testdpc.apk http://es:8080/big.bin http://$ESIP:8080/big.bin; do
+            echo "== java $u: $($S "CLASSPATH=/data/local/tmp/http.dex app_process / HttpCheck $u" | tr -d '\r')"
+          done
+          for h in es:8080 10.0.2.2:8099; do
+            echo "== nc $h: $($S "printf 'GET / HTTP/1.0\r\nHost: x\r\n\r\n' | toybox timeout 20 toybox nc ${h%:*} ${h#*:} | wc -c" | tr -d '\r') bytes"
+          done
+          $S 'ip -s link show wlan0; ip -s link show eth0' 2>/dev/null
+          true
+      - name: Provision TestDPC, APK from es:8080 (another container) and 10.0.2.2:8099
+        run: |
+          set +e
+          docker rm -f dev
+          SUM=$(python3 -c "import hashlib,base64,sys; print(base64.urlsafe_b64encode(hashlib.sha256(open('srv/testdpc.apk','rb').read()).digest()).decode().rstrip('='))")
+          for src in es 10.0.2.2; do
+            url=http://es:8080/testdpc.apk; [ $src = 10.0.2.2 ] && url=http://10.0.2.2:8099/agent.apk
+            d=prov-$src; rm -rf $d; mkdir -p $d; cp work/agent.apk $d/
+            python3 - "$url" "$SUM" "$d" <<'PY'
+          import json, sys, qrcode
+          url, s, d = sys.argv[1:]
+          j = {"android.app.extra.PROVISIONING_DEVICE_ADMIN_COMPONENT_NAME": "com.afwsamples.testdpc/.DeviceAdminReceiver",
+               "android.app.extra.PROVISIONING_DEVICE_ADMIN_PACKAGE_DOWNLOAD_LOCATION": url,
+               "android.app.extra.PROVISIONING_DEVICE_ADMIN_PACKAGE_CHECKSUM": s,
+               "android.app.extra.PROVISIONING_SKIP_ENCRYPTION": True}
+          t = json.dumps(j)
+          open(d + "/qr.json", "w").write(t)
+          qrcode.make(t).save(d + "/qr.png")
+          PY
+            echo "===== provision from $url"
+            timeout 900 docker run --rm $RUN -e FINALIZE=0 -v "$PWD/$d:/work" "$IMG" e2e > $d.log 2>&1
+            echo "exit $?"; tail -25 $d.log
+            grep -E "DownloadManager|DownloadProvider|ManagedProvisioning|LocalNetwork|LNP|netd" $d/out/logcat.txt 2>/dev/null | grep -iE "download|fail|error|block|denied|local" | tail -30 | cut -c1-220
+          done
+          true
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: diag-${{ matrix.android }}
+          path: |
+            prov-*/out
+            prov-*.log
+          if-no-files-found: ignore
