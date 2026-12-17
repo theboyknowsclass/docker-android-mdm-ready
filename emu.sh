@@ -407,6 +407,23 @@ dialog_watch() {
     log "dialog watcher running (DIALOG_WATCH=1)"
 }
 
+# NO_INTERNET=1: the network has no internet and drops what it cannot route (e.g. an office network
+# behind a proxy). The device then waits minutes for each connection to a public address to time out,
+# and on Android 17 the provisioning download of the DPC waits behind Android's own background downloads
+# (certificate transparency log list, config updates) until those time out (~2.5 min each). This makes
+# the device refuse TCP to public addresses at once (reset), so those fail fast. Private, link-local and
+# the emulator's own addresses are untouched. Rules are in the guest, so they are set again each boot.
+no_internet() {
+    [ "${NO_INTERNET:-0}" = 1 ] || return 0
+    $A shell '
+        for t in iptables ip6tables; do $t -D OUTPUT -j mdmnoinet 2>/dev/null; $t -F mdmnoinet 2>/dev/null || $t -N mdmnoinet; done
+        for n in 127.0.0.0/8 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10 169.254.0.0/16; do iptables -A mdmnoinet -d $n -j RETURN; done
+        for n in ::1/128 fe80::/10 fec0::/10 fc00::/7; do ip6tables -A mdmnoinet -d $n -j RETURN; done
+        for t in iptables ip6tables; do $t -A mdmnoinet -p tcp -j REJECT --reject-with tcp-reset; $t -A OUTPUT -j mdmnoinet; done' >/dev/null 2>&1 \
+        && log "NO_INTERNET=1: TCP to public addresses is refused at once" \
+        || log "WARNING: NO_INTERNET=1 could not set the device's firewall rules"
+}
+
 set_local_validation() {
     [ "${LOCAL_VALIDATION:-1}" = 1 ] || return 0
     serve_204
@@ -669,6 +686,7 @@ start_emu() {
     no_role_holder
     hide_error_dialogs
     set_local_validation
+    no_internet
     set_wifi_mac
     inject_certs
     log "booted"
@@ -823,6 +841,8 @@ serve_agent() {
         (cd "$WORK" && nohup python3 -m http.server 8099 > /tmp/http.log 2>&1 &)
         sleep 2
         log "serving $WORK/agent.apk at http://10.0.2.2:8099/agent.apk"
+        # Android 17 blocks apps (incl. the provisioning download) from the emulator's own subnet 10.0.2.x
+        [ "${ANDROID_API%%.*}" -ge 37 ] 2>/dev/null && log "Android 17: use http://$(hostname -i | awk '{print $1}'):8099/agent.apk in the QR (10.0.2.2 is blocked for apps)"
     fi
 }
 
@@ -938,9 +958,13 @@ keep_or_stop() {
     stop_emu
 }
 
+# tap_through <rounds>: taps through the provisioning screens until the DPC is Device Owner. After
+# <rounds> screens it goes on while ManagedProvisioning is still in front (e.g. "Getting ready for work
+# setup…" while the DPC downloads), up to PROV_WAIT seconds in all.
 tap_through() {
-    local rounds=$1 r ui b
-    for r in $(seq 1 "$rounds"); do
+    local rounds=$1 r=0 ui b end=$(( $(date +%s) + ${PROV_WAIT:-300} ))
+    while [ "$r" -lt "$rounds" ] || { [ "$(date +%s)" -lt "$end" ] && [ "$(top_activity)" = com.android.managedprovisioning ]; }; do
+        r=$((r + 1))
         owner_ok && return 0
         ui=$(ui_dump)
         if handle_dialogs "$ui"; then sleep 5; continue; fi

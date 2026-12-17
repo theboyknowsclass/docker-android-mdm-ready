@@ -3,6 +3,12 @@
 Versions follow SemVer: major = breaking run flags or env, minor = new features, patch = fixes.
 Release: add a `## X.Y.Z` section here, merge, then tag `vX.Y.Z` on main. CI publishes `android-NN-X.Y.Z` and `android-NN-X.Y` and creates the GitHub Release from this section.
 
+## 1.5.1
+
+- Android 17 without internet: QR provisioning hung on "Getting ready for work setup…". The DPC download waits behind Android 17's own background downloads (certificate transparency log list, config updates), and on a network that silently drops traffic each of those takes ~2.5 min to time out. New `NO_INTERNET=1` (opt-in) makes the device refuse TCP to public addresses at once, so the DPC downloads straight away. `e2e` also keeps waiting while provisioning is in front (`PROV_WAIT`, default 300 s) instead of giving up after 10 screens.
+- Android 17: documented that apps, including the DPC download during QR provisioning, can't reach the emulator's own Wi-Fi subnet `10.0.2.x` (Android 17 local network protection). `http://10.0.2.2:8099/agent.apk` therefore fails on 17. With an `agent.apk`, `start`/`e2e` also log the container-IP URL to use instead. Downloads from other containers are not affected.
+- CI: device-side HTTP download check. 22 MB comes from another container, fetched as shell and as the system download service's uid, on every Android version.
+
 ## 1.5.0
 
 - Android 17 image (API 37.0): `android-17-X.Y.Z`. Later 17 builds (37.1+) only ship 16 KB-page system images, so 37.0 is used.

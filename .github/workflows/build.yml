@@ -176,6 +176,71 @@ jobs:
           docker rm -f ca
           [[ $ok == TRUSTED* ]] && [[ $bad == UNTRUSTED* ]]
 
+      - name: Device-side HTTP download from another container (as shell and as the system download service)
+        run: |
+          mkdir -p http-srv && head -c 22000000 /dev/urandom > http-srv/big.bin
+          docker network create httpnet
+          docker run -d --name es --network httpnet -v "$PWD/http-srv:/srv:ro" -w /srv python:3.12-slim python -m http.server 8080
+          docker run -d --name http --network httpnet --device /dev/kvm --cap-add NET_ADMIN --sysctl net.ipv6.conf.all.disable_ipv6=0 mdm-emu:ready start
+          for i in $(seq 1 60); do
+            docker exec http test -f /tmp/device-ready && break
+            docker ps -q -f name=^http$ | grep -q . || { docker logs http | tail -30; exit 1; }
+            sleep 10
+          done
+          docker exec http test -f /tmp/device-ready
+          S="docker exec http adb -s emulator-5554 shell"
+          docker exec http adb -s emulator-5554 push /opt/mdmtest/http.dex /data/local/tmp/http.dex
+          $S chmod 755 /data/local/tmp /data/local/tmp/http.dex
+          # the system download service fetches a DPC during QR provisioning; run as its uid, which (unlike shell)
+          # is subject to per-app network rules such as Android 17's local network protection
+          DUID=$($S cmd package list packages -U com.android.providers.downloads | tr -d '\r' | grep -m1 -oE 'uid:[0-9]+' | cut -d: -f2)
+          echo "download service uid: $DUID"
+          ok=1
+          for who in shell "$DUID"; do
+            c="CLASSPATH=/data/local/tmp/http.dex app_process / HttpCheck http://es:8080/big.bin 22000000"
+            [ "$who" = shell ] || c="su $who sh -c '$c'"
+            r=$($S "$c" | tr -d '\r' | tail -1)
+            echo "as $who: $r"
+            [[ $r == OK* ]] || ok=0
+          done
+          docker rm -f http es
+          [ "$ok" = 1 ]
+
+      - name: QR provisioning from another container with the internet black-holed (NO_INTERNET=1)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Like an office network: public addresses are silently dropped. The DPC (TestDPC) is served by
+          # another container; provisioning must reach Device Owner with NO_INTERNET=1.
+          mkdir -p prov-srv prov-work && gh release download -R googlesamples/android-testdpc -p '*.apk' -O prov-srv/testdpc.apk
+          docker network create provnet
+          docker run -d --name dpcsrv --network provnet -v "$PWD/prov-srv:/srv:ro" -w /srv python:3.12-slim python -m http.server 8080
+          pip install -q qrcode pillow
+          python3 - <<'PY'
+          import base64, hashlib, json, qrcode
+          s = base64.urlsafe_b64encode(hashlib.sha256(open("prov-srv/testdpc.apk", "rb").read()).digest()).decode().rstrip("=")
+          j = {"android.app.extra.PROVISIONING_DEVICE_ADMIN_COMPONENT_NAME": "com.afwsamples.testdpc/.DeviceAdminReceiver",
+               "android.app.extra.PROVISIONING_DEVICE_ADMIN_PACKAGE_DOWNLOAD_LOCATION": "http://dpcsrv:8080/testdpc.apk",
+               "android.app.extra.PROVISIONING_DEVICE_ADMIN_PACKAGE_CHECKSUM": s,
+               "android.app.extra.PROVISIONING_USE_MOBILE_DATA": False}
+          t = json.dumps(j)
+          open("prov-work/qr.json", "w").write(t)
+          qrcode.make(t).save("prov-work/qr.png")
+          PY
+          docker run -d --name prov --network provnet --device /dev/kvm --cap-add NET_ADMIN --sysctl net.ipv6.conf.all.disable_ipv6=0 \
+            -e NO_INTERNET=1 -e FINALIZE=0 -e "BUTTONS=Next|Accept|Accept &amp; continue|Continue|Agree|OK|Done|USE FOR WORK ONLY" \
+            -v "$PWD/prov-work:/work" mdm-emu:ready e2e
+          PID=$(docker inspect -f '{{.State.Pid}}' prov)
+          for n in 127.0.0.0/8 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16; do sudo nsenter -t "$PID" -n iptables -A OUTPUT -d $n -j ACCEPT; done
+          sudo nsenter -t "$PID" -n iptables -A OUTPUT -j DROP
+          sudo nsenter -t "$PID" -n ip6tables -A OUTPUT -o lo -j ACCEPT
+          sudo nsenter -t "$PID" -n ip6tables -A OUTPUT -j DROP
+          rc=$(docker wait prov)
+          docker logs prov 2>&1 | grep -vE '^(INFO|WARNING|USER_INFO|DEBUG) ' | tail -25
+          grep -E "ManagedProvisioning.*(Starting download|Downloaded)|DownloadManager: \[[0-9]+\] " prov-work/out/logcat.txt | cut -c1-200 | tail -10 || true
+          docker rm -f prov dpcsrv
+          [ "$rc" = 0 ]
+
       - name: Keep identity check output
         if: always()
         uses: actions/upload-artifact@v7

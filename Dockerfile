@@ -60,6 +60,9 @@ RUN set -eux; \
     mkdir -p tobj; javac --release 11 -nowarn -cp $AJ -d tobj src/TlsCheck.java; \
     $BT/d8 --lib $AJ --min-api 30 --output tobj tobj/TlsCheck.class; \
     mv tobj/classes.dex tls.dex; rm -rf tobj; \
+    mkdir -p hobj; javac --release 11 -nowarn -cp $AJ -d hobj src/HttpCheck.java; \
+    $BT/d8 --lib $AJ --min-api 30 --output hobj hobj/HttpCheck.class; \
+    mv hobj/classes.dex http.dex; rm -rf hobj; \
     javac -d . src/Pad.java; \
     rm -rf obj dex pobj unsigned.apk aligned.apk test.jks; \
     chmod 755 emu.sh; \
