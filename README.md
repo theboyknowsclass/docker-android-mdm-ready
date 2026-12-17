@@ -77,6 +77,8 @@ Google's Setup Wizard QR reader (6 taps) is not built in; see [docs/SETUP-WIZARD
 | `DIALOG_WATCH` | `1` | `start`: a background check every 5 s taps **Wait** on "… isn't responding" (ANR) dialogs, closes crash dialogs, and on the DPC's "Something went wrong" screen saves a screenshot, taps **View details** and saves the text to `/work/out/error-<time>.txt` (also in `docker logs`), then taps **Retry** once. `e2e` does the same in its tap-through loop |
 | `HIDE_ERROR_DIALOGS` | `0` | `1` = Android shows no ANR/crash dialogs. A hung app is then killed instead of waited for, which can stop the DPC mid-enrolment, so prefer the default (Wait is tapped) |
 | `ERROR_TEXT` / `DETAILS_BUTTONS` / `RETRY_BUTTONS` | `Something went wrong`, `unable to complete device registration` / `View details` / `Retry` (and variants) | Regexes for the DPC's error screen and its buttons |
+| `NO_INTERNET` | `0` | `1` = the network has no internet and silently drops what it can't route (e.g. an office network behind a proxy). The device then refuses TCP to public addresses at once instead of waiting for timeouts. Needed for Android 17 there: its provisioning download of the DPC otherwise waits ~2.5 min behind Android's own background downloads (certificate transparency log list, config updates) until they time out. Private and emulator addresses are not affected |
+| `PROV_WAIT` | `300` | `e2e`: max seconds to wait for Device Owner while provisioning is still in front (e.g. during the DPC download) |
 | `LOCAL_VALIDATION` | `1` | Wi-Fi is validated against the container (`10.0.2.2:8204/generate_204`), so provisioning works with no internet. `0` = Android's own probe |
 
 ## Device identity

@@ -5,6 +5,7 @@ Release: add a `## X.Y.Z` section here, merge, then tag `vX.Y.Z` on main. CI pub
 
 ## 1.5.1
 
+- Android 17 without internet: QR provisioning hung on "Getting ready for work setup…". The DPC download waits behind Android 17's own background downloads (certificate transparency log list, config updates), and on a network that silently drops traffic each of those takes ~2.5 min to time out. New `NO_INTERNET=1` (opt-in) makes the device refuse TCP to public addresses at once, so the DPC downloads straight away. `e2e` also keeps waiting while provisioning is in front (`PROV_WAIT`, default 300 s) instead of giving up after 10 screens.
 - Android 17: documented that apps, including the DPC download during QR provisioning, can't reach the emulator's own Wi-Fi subnet `10.0.2.x` (Android 17 local network protection). `http://10.0.2.2:8099/agent.apk` therefore fails on 17. With an `agent.apk`, `start`/`e2e` also log the container-IP URL to use instead. Downloads from other containers are not affected.
 - CI: device-side HTTP download check. 22 MB comes from another container, fetched as shell and as the system download service's uid, on every Android version.
 

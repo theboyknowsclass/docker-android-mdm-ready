@@ -206,6 +206,41 @@ jobs:
           docker rm -f http es
           [ "$ok" = 1 ]
 
+      - name: QR provisioning from another container with the internet black-holed (NO_INTERNET=1)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Like an office network: public addresses are silently dropped. The DPC (TestDPC) is served by
+          # another container; provisioning must reach Device Owner with NO_INTERNET=1.
+          mkdir -p prov-srv prov-work && gh release download -R googlesamples/android-testdpc -p '*.apk' -O prov-srv/testdpc.apk
+          docker network create provnet
+          docker run -d --name dpcsrv --network provnet -v "$PWD/prov-srv:/srv:ro" -w /srv python:3.12-slim python -m http.server 8080
+          pip install -q qrcode pillow
+          python3 - <<'PY'
+          import base64, hashlib, json, qrcode
+          s = base64.urlsafe_b64encode(hashlib.sha256(open("prov-srv/testdpc.apk", "rb").read()).digest()).decode().rstrip("=")
+          j = {"android.app.extra.PROVISIONING_DEVICE_ADMIN_COMPONENT_NAME": "com.afwsamples.testdpc/.DeviceAdminReceiver",
+               "android.app.extra.PROVISIONING_DEVICE_ADMIN_PACKAGE_DOWNLOAD_LOCATION": "http://dpcsrv:8080/testdpc.apk",
+               "android.app.extra.PROVISIONING_DEVICE_ADMIN_PACKAGE_CHECKSUM": s,
+               "android.app.extra.PROVISIONING_USE_MOBILE_DATA": False}
+          t = json.dumps(j)
+          open("prov-work/qr.json", "w").write(t)
+          qrcode.make(t).save("prov-work/qr.png")
+          PY
+          docker run -d --name prov --network provnet --device /dev/kvm --cap-add NET_ADMIN --sysctl net.ipv6.conf.all.disable_ipv6=0 \
+            -e NO_INTERNET=1 -e FINALIZE=0 -e "BUTTONS=Next|Accept|Accept &amp; continue|Continue|Agree|OK|Done|USE FOR WORK ONLY" \
+            -v "$PWD/prov-work:/work" mdm-emu:ready e2e
+          PID=$(docker inspect -f '{{.State.Pid}}' prov)
+          for n in 127.0.0.0/8 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16; do sudo nsenter -t "$PID" -n iptables -A OUTPUT -d $n -j ACCEPT; done
+          sudo nsenter -t "$PID" -n iptables -A OUTPUT -j DROP
+          sudo nsenter -t "$PID" -n ip6tables -A OUTPUT -o lo -j ACCEPT
+          sudo nsenter -t "$PID" -n ip6tables -A OUTPUT -j DROP
+          rc=$(docker wait prov)
+          docker logs prov 2>&1 | grep -vE '^(INFO|WARNING|USER_INFO|DEBUG) ' | tail -25
+          grep -E "ManagedProvisioning.*(Starting download|Downloaded)|DownloadManager: \[[0-9]+\] " prov-work/out/logcat.txt | cut -c1-200 | tail -10 || true
+          docker rm -f prov dpcsrv
+          [ "$rc" = 0 ]
+
       - name: Keep identity check output
         if: always()
         uses: actions/upload-artifact@v7
