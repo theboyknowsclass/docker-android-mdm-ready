@@ -11,13 +11,15 @@ permissions:
 
 jobs:
   diag:
-    name: diag (Android ${{ matrix.android }})
+    name: diag (Android ${{ matrix.android }}, ${{ matrix.src }}, ${{ matrix.try }})
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
         android: ["16", "17"]
+        src: [es, host]
+        try: [1, 2]
     env:
       IMG: theboyknowsclass/docker-android-mdm-ready:android-${{ matrix.android }}-1.5.0
       RUN: --device /dev/kvm --cap-add NET_ADMIN --sysctl net.ipv6.conf.all.disable_ipv6=0 --network t
@@ -50,6 +52,7 @@ jobs:
           docker logs dev 2>&1 | tail -5
           docker exec dev test -f /tmp/device-ready
       - name: Device-side network facts
+        if: matrix.src == 'es' && matrix.try == 1
         run: |
           S="docker exec dev adb -s emulator-5554 shell"
           $S 'getprop ro.build.version.sdk; getprop ro.build.version.release; ip addr; ip route; ip -6 route | head; settings get global http_proxy; getprop | grep -iE "dns|proxy|mtu|lnp|local_net" | head -20'
@@ -62,6 +65,7 @@ jobs:
           $S 'device_config list 2>/dev/null | grep -iE "local_net|lnp" | head -20' || true
           $S 'cmd connectivity help 2>/dev/null | grep -iE -B1 -A2 "local" | head -30' || true
       - name: Device-side HTTP (shell uid)
+        if: matrix.src == 'es' && matrix.try == 1
         run: |
           set +e
           S="docker exec dev adb -s emulator-5554 shell"
@@ -82,7 +86,7 @@ jobs:
           set +e
           docker rm -f dev
           SUM=$(python3 -c "import hashlib,base64,sys; print(base64.urlsafe_b64encode(hashlib.sha256(open('srv/testdpc.apk','rb').read()).digest()).decode().rstrip('='))")
-          for src in es 10.0.2.2; do
+          for src in ${{ matrix.src == 'host' && '10.0.2.2' || 'es' }}; do
             url=http://es:8080/testdpc.apk; [ $src = 10.0.2.2 ] && url=http://10.0.2.2:8099/agent.apk
             d=prov-$src; rm -rf $d; mkdir -p $d; cp work/agent.apk $d/
             python3 - "$url" "$SUM" "$d" <<'PY'
@@ -97,15 +101,16 @@ jobs:
           qrcode.make(t).save(d + "/qr.png")
           PY
             echo "===== provision from $url"
-            timeout 900 docker run --rm $RUN -e FINALIZE=0 -v "$PWD/$d:/work" "$IMG" e2e > $d.log 2>&1
+            timeout 900 docker run --rm $RUN -e FINALIZE=0 -e "BUTTONS=Next|Accept|Continue|OK|Done|USE FOR WORK ONLY|Use for work only" -v "$PWD/$d:/work" "$IMG" e2e > $d.log 2>&1
             echo "exit $?"; tail -25 $d.log
-            grep -E "DownloadManager|DownloadProvider|ManagedProvisioning|LocalNetwork|LNP|netd" $d/out/logcat.txt 2>/dev/null | grep -iE "download|fail|error|block|denied|local" | tail -30 | cut -c1-220
+            echo "--- provisioning + download log"
+            grep -E "ManagedProvisioning|DownloadManager: \[|DownloadProvider|DownloadManager.*(rror|xception|Caused)|ActivityManager: (ANR|Killing|Process .* died)|LocalNetwork|ConnectivityService.*(block|local)" $d/out/logcat.txt 2>/dev/null | grep -v "__SP_MANIFEST\|ConfigUpdater\|sms-denylist" | tail -80 | cut -c1-260
           done
           true
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: diag-${{ matrix.android }}
+          name: diag-${{ matrix.android }}-${{ matrix.src }}-${{ matrix.try }}
           path: |
             prov-*/out
             prov-*.log
