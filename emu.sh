@@ -823,6 +823,8 @@ serve_agent() {
         (cd "$WORK" && nohup python3 -m http.server 8099 > /tmp/http.log 2>&1 &)
         sleep 2
         log "serving $WORK/agent.apk at http://10.0.2.2:8099/agent.apk"
+        # Android 17 blocks apps (incl. the provisioning download) from the emulator's own subnet 10.0.2.x
+        [ "${ANDROID_API%%.*}" -ge 37 ] 2>/dev/null && log "Android 17: use http://$(hostname -i | awk '{print $1}'):8099/agent.apk in the QR (10.0.2.2 is blocked for apps)"
     fi
 }
 

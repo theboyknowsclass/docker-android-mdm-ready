@@ -23,6 +23,7 @@ docker run --rm --device /dev/kvm --cap-add NET_ADMIN --sysctl net.ipv6.conf.all
 - Output: `work/out/` (`decoded.json`, `logcat.txt`, `screen-N.png`, `fail.png`).
 - Several devices: one container + `work` folder each (~4 GB RAM each).
 - Other containers: `--network <name>`, use their names in the QR. `10.0.2.2` = this container.
+- Android 17: apps can't reach the emulator's own Wi-Fi subnet `10.0.2.x` (local network protection), and that includes the provisioning download of the DPC. So `http://10.0.2.2:8099/agent.apk` doesn't work there. Use another container's name, or this container's Docker IP (`start` logs it). Shell and adb aren't affected.
 
 ## Tags
 
