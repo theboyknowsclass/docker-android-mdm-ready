@@ -1,6 +1,6 @@
 name: diag-device-http
 
-# Temporary: Android 17 local network protection vs the provisioning download (published 1.5.0 image).
+# Temporary: which QR extra makes the Android 17 provisioning download hang (published 1.5.0 images).
 on:
   push:
     branches: [claude/a17-device-http]
@@ -11,15 +11,18 @@ permissions:
 
 jobs:
   diag:
-    name: diag (Android 17, ${{ matrix.fix }})
+    name: diag (Android ${{ matrix.android }}, ${{ matrix.qr }})
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        fix: [appops-uid, aflags, none]
+        android: ["17"]
+        qr: [plain, nomobile, extras, both]
+        include:
+          - { android: "16", qr: both }
     env:
-      IMG: theboyknowsclass/docker-android-mdm-ready:android-17-1.5.0
+      IMG: theboyknowsclass/docker-android-mdm-ready:android-${{ matrix.android }}-1.5.0
       RUN: --device /dev/kvm --cap-add NET_ADMIN --sysctl net.ipv6.conf.all.disable_ipv6=0 --network t
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -29,76 +32,36 @@ jobs:
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
-      - name: Pull image, TestDPC, start device
+      - name: Pull image, TestDPC, server
         run: |
           docker pull -q "$IMG"
-          mkdir -p work
+          mkdir -p srv p
           gh release download -R googlesamples/android-testdpc -p '*.apk' -D dl
-          cp "$(ls dl/*.apk | head -1)" work/agent.apk
+          cp "$(ls dl/*.apk | head -1)" srv/testdpc.apk
           docker network create t
-          mkdir -p srv && cp work/agent.apk srv/agent.apk && docker run -d --name es --network t -v "$PWD/srv:/srv:ro" -w /srv python:3.12-slim python -m http.server 8080
-          docker run -d --name dev $RUN -v "$PWD/work:/work" "$IMG" start
-          for i in $(seq 1 60); do docker exec dev test -f /tmp/device-ready && break; sleep 10; done
-          docker exec dev test -f /tmp/device-ready
-          docker cp src/HttpCheck.java dev:/tmp/HttpCheck.java
-          docker exec dev bash -c 'cd /tmp && BT=$(ls -d /opt/android/build-tools/* | sort -V | tail -1) && mkdir -p hobj && javac --release 11 -nowarn -d hobj HttpCheck.java && $BT/d8 --min-api 30 --output hobj hobj/HttpCheck.class && adb -s emulator-5554 push hobj/classes.dex /data/local/tmp/http.dex && chmod 644 /tmp/hobj/classes.dex' >/dev/null
-          docker exec dev adb -s emulator-5554 shell chmod 755 /data/local/tmp /data/local/tmp/http.dex
-      - name: Facts
-        run: |
-          S="docker exec dev adb -s emulator-5554 shell"
-          $S 'dumpsys platform_compat | grep -iE "local.?net" | cut -c1-300' || true
-          for p in com.android.providers.downloads com.android.managedprovisioning; do
-            echo "== $p"; $S "dumpsys package $p | grep -iE 'userId=|sharedUser|LOCAL_NETWORK|pkgFlags|privateFlags' | head -12" || true
-          done
-          $S 'dumpsys permission android.permission.ACCESS_LOCAL_NETWORK 2>/dev/null | head -20; pm list permissions -f 2>/dev/null | grep -A6 ACCESS_LOCAL_NETWORK' || true
-          $S 'cmd connectivity 2>&1 | grep -iE -B1 -A2 "local" | head -40' || true
-          $S 'aflags list 2>/dev/null | grep -iE "local_net|lnp" | head' || true
-          $S 'ls /sys/fs/bpf /sys/fs/bpf/netd_shared 2>/dev/null | grep -iE "local|perm" ' || true
-          $S 'cmd package list packages -U | grep -E "providers.downloads|managedprovisioning"' || true
-          $S 'appops get --uid com.android.providers.downloads ACCESS_LOCAL_NETWORK; appops get --uid com.android.shell ACCESS_LOCAL_NETWORK' || true
-          $S 'device_config list android_core_networking 2>/dev/null | head -60' || true
-          $S 'cmd netpolicy 2>/dev/null | head -5; dumpsys connectivity | grep -iE "local.?network|LNP" | grep -v NetworkRequest | head -20' || true
-      - name: HTTP to 10.0.2.2 per uid, before and after the fix
+          docker run -d --name es --network t -v "$PWD/srv:/srv:ro" -w /srv python:3.12-slim python -m http.server 8080
+          pip install -q qrcode pillow
+      - name: Provision from es:8080
         run: |
           set +e
-          S="docker exec dev adb -s emulator-5554 shell"
-          DUID=$($S "dumpsys package com.android.providers.downloads | grep -m1 -oE '(userId|appId)=[0-9]+' | cut -d= -f2" | tr -d '\r')
-          MUID=$($S "dumpsys package com.android.managedprovisioning | grep -m1 -oE '(userId|appId)=[0-9]+' | cut -d= -f2" | tr -d '\r')
-          echo "downloads uid=$DUID managedprovisioning uid=$MUID"
-          probe() { for u in shell $DUID $MUID 10999; do
-            for url in http://10.0.2.2:8099/agent.apk http://es:8080/agent.apk http://connectivitycheck.gstatic.com/generate_204; do
-            echo "  as $u $url: $($S "su $u sh -c 'CLASSPATH=/data/local/tmp/http.dex app_process / HttpCheck $url 0'" 2>&1 | tr -d '\r' | tail -1)"; done; done; }
-          echo "== before"; probe
-          case "${{ matrix.fix }}" in
-            appops-uid) for p in com.android.providers.downloads com.android.managedprovisioning; do $S "appops set --uid $p ACCESS_LOCAL_NETWORK allow; appops get --uid $p ACCESS_LOCAL_NETWORK"; done
-               $S "appops set --uid 10999 ACCESS_LOCAL_NETWORK allow" ;;
-            aflags) $S 'aflags disable android.permission.flags.access_local_network_permission_enabled 2>&1; aflags list 2>/dev/null | grep -i access_local_network'
-               $S reboot; sleep 20; docker exec dev adb -s emulator-5554 wait-for-device
-               for i in $(seq 1 60); do [ "$($S getprop sys.boot_completed | tr -d '\r')" = 1 ] && break; sleep 3; done; sleep 15
-               docker exec dev adb -s emulator-5554 root; sleep 5
-               $S 'aflags list 2>/dev/null | grep -i access_local_network' ;;
-            none) ;;
-          esac
-          $S 'am force-stop com.android.providers.downloads; am force-stop com.android.managedprovisioning'
-          sleep 5
-          echo "== after ${{ matrix.fix }}"; probe
-          for p in com.android.providers.downloads com.android.managedprovisioning; do $S "dumpsys package $p | grep -iE 'LOCAL_NETWORK'"; done
+          SUM=$(python3 -c "import hashlib,base64; print(base64.urlsafe_b64encode(hashlib.sha256(open('srv/testdpc.apk','rb').read()).digest()).decode().rstrip('='))")
+          python3 - "$SUM" "${{ matrix.qr }}" <<'PY'
+          import json, sys, qrcode
+          s, v = sys.argv[1:]
+          j = {"android.app.extra.PROVISIONING_DEVICE_ADMIN_COMPONENT_NAME": "com.afwsamples.testdpc/.DeviceAdminReceiver",
+               "android.app.extra.PROVISIONING_DEVICE_ADMIN_PACKAGE_DOWNLOAD_LOCATION": "http://es:8080/testdpc.apk",
+               "android.app.extra.PROVISIONING_DEVICE_ADMIN_PACKAGE_CHECKSUM": s}
+          if v in ("nomobile", "both"):
+              j["android.app.extra.PROVISIONING_USE_MOBILE_DATA"] = False
+          if v in ("extras", "both"):
+              j["android.app.extra.PROVISIONING_ADMIN_EXTRAS_BUNDLE"] = {"D": "x", "U": "y", "s": "es:5000"}
+          t = json.dumps(j)
+          open("p/qr.json", "w").write(t)
+          qrcode.make(t).save("p/qr.png")
+          print(t)
+          PY
+          timeout 900 docker run --rm $RUN -e FINALIZE=0 -e "BUTTONS=Next|Accept|Continue|OK|Done|USE FOR WORK ONLY|Use for work only" -v "$PWD/p:/work" "$IMG" e2e > p.log 2>&1
+          echo "exit $?"; grep -E "provision|screen [0-9]+:|PASS|FAIL" p.log | cut -c1-160 | tail -8
+          grep -E "ManagedProvisioning.*(Starting download|Downloaded|Verif|Installing|rror)|DownloadManager: \[[0-9]+\] |DownloadManager.*(rror|Caused)|failed to connect" p/out/logcat.txt | grep -v "__SP_MANIFEST\|sms-denylist" | cut -c1-230 | tail -25
+          grep -q "Downloaded successfully" p/out/logcat.txt && echo "RESULT ${{ matrix.android }} ${{ matrix.qr }}: DOWNLOAD OK" || echo "RESULT ${{ matrix.android }} ${{ matrix.qr }}: DOWNLOAD FAILED"
           true
-      - name: Real provisioning download from 10.0.2.2 after the fix
-        if: matrix.fix != 'aflags'
-        run: |
-          set +e
-          S="docker exec dev adb -s emulator-5554 shell"
-          SUM=$(python3 -c "import hashlib,base64; print(base64.urlsafe_b64encode(hashlib.sha256(open('work/agent.apk','rb').read()).digest()).decode().rstrip('='))")
-          printf '{"android.app.extra.PROVISIONING_DEVICE_ADMIN_COMPONENT_NAME":"com.afwsamples.testdpc/.DeviceAdminReceiver","android.app.extra.PROVISIONING_DEVICE_ADMIN_PACKAGE_DOWNLOAD_LOCATION":"http://10.0.2.2:8099/agent.apk","android.app.extra.PROVISIONING_DEVICE_ADMIN_PACKAGE_CHECKSUM":"%s","android.app.extra.PROVISIONING_SKIP_ENCRYPTION":true}' "$SUM" > work/qr.json
-          docker exec dev adb -s emulator-5554 push /work/qr.json /data/local/tmp/qr.json
-          $S logcat -c
-          $S 'CLASSPATH=/data/local/tmp/qr-provisioner.dex app_process / QrProvisioner /data/local/tmp/qr.json'
-          for i in $(seq 1 24); do
-            sleep 5
-            $S 'uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; grep -o "text=\"Next\"[^>]*bounds=\"[^\"]*\"" /sdcard/ui.xml' | grep -oE '\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]' | head -1 | grep -oE '[0-9]+' | xargs | { read a b c d; [ -n "$d" ] && $S input tap $(( (a+c)/2 )) $(( (b+d)/2 )); }
-            $S logcat -d | grep -qE "Downloaded successfully|ManagedProvisioning.*Installing package|failed to connect to /10.0.2.2" && break
-          done
-          sleep 3
-          $S logcat -d | grep -E "ManagedProvisioning.*(Starting download|Downloaded|Installing)|DownloadManager: \[[0-9]+\] (Stop|Finished)|failed to connect" | cut -c1-220 | tail -12
-          $S logcat -d | grep -q "Downloaded successfully" && echo "RESULT ${{ matrix.fix }}: DOWNLOAD OK" || echo "RESULT ${{ matrix.fix }}: DOWNLOAD FAILED"
