@@ -3,6 +3,10 @@
 Versions follow SemVer: major = breaking run flags or env, minor = new features, patch = fixes.
 Release: add a `## X.Y.Z` section here, merge, then tag `vX.Y.Z` on main. CI publishes `android-NN-X.Y.Z` and `android-NN-X.Y` and creates the GitHub Release from this section.
 
+## 1.6.0
+
+- `emu.sh enrol <png>`: enrol a running `start` emulator on demand (scan, provision, assert Device Owner, finalize, like `e2e` without the boot), so emulators can be booted ahead of time. Writes `/tmp/enrolled`; on FAIL the emulator stays up. CI boots with `start`, then enrols TestDPC.
+
 ## 1.5.1
 
 - Android 17 without internet: QR provisioning hung on "Getting ready for work setup…". The DPC download waits behind Android 17's own background downloads (certificate transparency log list, config updates), and on a network that silently drops traffic each of those takes ~2.5 min to time out. New `NO_INTERNET=1` (opt-in) makes the device refuse TCP to public addresses at once, so the DPC downloads straight away. `e2e` also keeps waiting while provisioning is in front (`PROV_WAIT`, default 300 s) instead of giving up after 10 screens.

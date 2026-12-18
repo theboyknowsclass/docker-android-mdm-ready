@@ -9,6 +9,8 @@
 #   start     boot the emulator with /work/qr.png on the camera (blank without one), reset to un-set-up,
 #             wait until the device is ready (/tmp/device-ready) and keep running (docker exec ... adb shell).
 #   qr <png> [scan]  (docker exec, while start runs) put a QR on the camera; writes /tmp/qr-loaded.
+#   enrol <png>  (docker exec, while start runs) scan <png>, provision, assert Device Owner, like e2e
+#             without a boot, so emulators can be booted ahead and enrolled on demand. /tmp/enrolled on PASS.
 #   ids       boot, apply the device identity below and print what Android reports. Exit 0 = all took.
 #
 # Device identity (any command that boots): random per container start unless set.
@@ -568,7 +570,8 @@ fail() {
     log "FAIL: $*"
     $A exec-out screencap -p > "$OUT/fail.png" 2>/dev/null
     $A logcat -d > "$OUT/logcat.txt" 2>/dev/null
-    stop_emu
+    # enrol runs inside a `start` container: leave the emulator up for the caller to inspect or remove
+    [ "${KEEP_ON_FAIL:-0}" = 1 ] || stop_emu
     exit 1
 }
 
@@ -1145,24 +1148,77 @@ PY2
     return $ok
 }
 
+# Provision from $OUT/decoded.json (pushed to /data/local/tmp/qr.json by scan_qr): start the QR's
+# provisioning intent, tap through until its DPC is Device Owner, then finish the DPC's own set-up.
+provision_decoded() {
+    read_dpc "$OUT/decoded.json"
+    log "provision, expecting Device Owner $DPC"
+    $A logcat -c
+    local prov
+    prov=$($A shell "PROV_ALLOW_OFFLINE=${PROV_ALLOW_OFFLINE:-0} CLASSPATH=/data/local/tmp/qr-provisioner.dex app_process / QrProvisioner /data/local/tmp/qr.json" | tr -d '\r')
+    log "provisioning intent: ${prov#*result=}"
+    grep -q 'result=0' <<<"$prov" || fail "provisioning intent refused"
+    sleep 10
+    tap_through 10 || fail "$DPC is not Device Owner"
+    if [ "${FINALIZE:-1}" = 1 ]; then finalize_provisioning || fail "DPC setup did not finish"; fi
+    report
+}
+
+# Put <png> on the running emulator's back camera at CAM_SIZE (it re-reads the picture each time the
+# camera opens, so no restart is needed).
+put_qr() {
+    rm -f /tmp/qr-loaded
+    java -Djava.awt.headless=true -cp "$MT" Pad "$1" /tmp/qrpad.new.png "$CAM_SIZE" "$CAM_CANVAS_W" "$CAM_CANVAS_H" "$CAM_XOFF" >/dev/null || exit 2
+    mv -f /tmp/qrpad.new.png /tmp/qrpad.png
+    touch /tmp/qr-loaded
+    log "QR $1 on the back camera (CAM_SIZE=$CAM_SIZE); /tmp/qr-loaded written"
+}
+
+need_running_emu() {
+    pgrep -f "camera-back imagefile:/tmp/qrpad.png" >/dev/null \
+        || { log "no emulator with the swappable camera: start the container with 'start' first"; exit 2; }
+}
+
 # QR after boot: docker exec <c> /opt/mdmtest/emu.sh qr <png> [scan]. Puts the QR on the running
 # emulator's back camera (it re-reads the picture each time the camera opens), then writes
 # /tmp/qr-loaded. With "scan", the test scanner also decodes it (decoded text in $OUT/decoded.json).
 cmd_qr() {
     local png=${1:-} mode=${2:-}
     [ -f "$png" ] || { log "usage: emu.sh qr <png> [scan]  (a file inside the container, e.g. /work/qr2.png)"; exit 2; }
-    pgrep -f "camera-back imagefile:/tmp/qrpad.png" >/dev/null \
-        || { log "no emulator with the swappable camera: start the container with 'start' first"; exit 2; }
-    rm -f /tmp/qr-loaded
-    java -Djava.awt.headless=true -cp "$MT" Pad "$png" /tmp/qrpad.new.png "$CAM_SIZE" "$CAM_CANVAS_W" "$CAM_CANVAS_H" "$CAM_XOFF" >/dev/null || exit 2
-    mv -f /tmp/qrpad.new.png /tmp/qrpad.png
-    touch /tmp/qr-loaded
-    log "QR $png on the back camera (CAM_SIZE=$CAM_SIZE); /tmp/qr-loaded written"
+    need_running_emu
+    put_qr "$png"
     if [ "$mode" = scan ]; then
         mkdir -p "$OUT"
         scan_qr || exit 1
         cat "$OUT/decoded.json"; echo
     fi
+}
+
+# Enrol a running `start` emulator: docker exec <c> /opt/mdmtest/emu.sh enrol <png>. Puts the QR on
+# the camera, scans it (each size in CAM_SIZES in turn, no restart), provisions and checks the QR's DPC
+# is Device Owner, like e2e but without a boot. Writes /tmp/enrolled on PASS. On FAIL the emulator
+# stays up (fail.png, logcat.txt in /work/out). One enrol per container: start a new one for the next.
+cmd_enrol() {
+    local png=${1:-} size ok=0 n=0
+    [ -f "$png" ] || { log "usage: emu.sh enrol <png>  (a file inside the container, e.g. /work/qr.png)"; exit 2; }
+    need_running_emu
+    [ -f /tmp/device-ready ] || { log "the device is not ready yet: wait for /tmp/device-ready"; exit 2; }
+    [ -f /tmp/enrolled ] && { log "this emulator is already enrolled: start a new container"; exit 2; }
+    [ "$($A shell settings get global device_provisioned | tr -d '\r')" = 0 ] \
+        || { log "the device is already set up: start a new container"; exit 2; }
+    KEEP_ON_FAIL=1
+    mkdir -p "$OUT"
+    for size in $CAM_SIZES; do
+        n=$((n + 1))
+        [ "$n" -gt 1 ] && log "retrying with CAM_SIZE=$size"
+        CAM_SIZE=$size
+        put_qr "$png"
+        scan_qr && { ok=1; break; }
+    done
+    [ "$ok" = 1 ] || fail "scanner did not decode the QR at any of CAM_SIZES=\"$CAM_SIZES\" (camera picture: $OUT/camera-frame.png)"
+    provision_decoded
+    touch /tmp/enrolled
+    log "PASS: $DPC is Device Owner (enrolled after ${SECONDS} s)"
 }
 
 cmd_e2e() {
@@ -1175,17 +1231,7 @@ cmd_e2e() {
     reset_device
     scan_qr_sizes
     check_decoded
-    read_dpc "$OUT/decoded.json"
-    log "provision, expecting Device Owner $DPC"
-    $A logcat -c
-    local prov
-    prov=$($A shell "PROV_ALLOW_OFFLINE=${PROV_ALLOW_OFFLINE:-0} CLASSPATH=/data/local/tmp/qr-provisioner.dex app_process / QrProvisioner /data/local/tmp/qr.json" | tr -d '\r')
-    log "provisioning intent: ${prov#*result=}"
-    grep -q 'result=0' <<<"$prov" || fail "provisioning intent refused"
-    sleep 10
-    tap_through 10 || fail "$DPC is not Device Owner"
-    if [ "${FINALIZE:-1}" = 1 ]; then finalize_provisioning || fail "DPC setup did not finish"; fi
-    report
+    provision_decoded
     log "PASS: $DPC is Device Owner"
     keep_or_stop
 }
@@ -1197,6 +1243,7 @@ case "$CMD" in
     scan) cmd_scan ;;
     ids) cmd_ids ;;
     qr) cmd_qr "${2:-}" "${3:-}" ;;
+    enrol) cmd_enrol "${2:-}" ;;
     start)
         BOOT_LIGHT=1
         start_emu
@@ -1207,5 +1254,5 @@ case "$CMD" in
         log "running and ready after ${SECONDS} s (/tmp/device-ready); docker exec -it <container> adb shell"
         tail -f /tmp/emulator.log
         ;;
-    *) echo "usage: emu.sh bake|e2e|scan|start|ids|qr <png> [scan]"; exit 2 ;;
+    *) echo "usage: emu.sh bake|e2e|scan|start|ids|qr <png> [scan]|enrol <png>"; exit 2 ;;
 esac
