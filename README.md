@@ -20,6 +20,7 @@ docker run --rm --device /dev/kvm --cap-add NET_ADMIN --sysctl net.ipv6.conf.all
 - Always pass `--cap-add NET_ADMIN --sysctl net.ipv6.conf.all.disable_ipv6=0` (no modem/SIM/IMEI without them; `ALLOW_NO_MODEM=1` overrides).
 - With `start`: wait for `docker exec <c> test -f /tmp/device-ready` before provisioning (`e2e` waits itself).
 - QR later: start without `qr.png` (blank camera), wait for `/tmp/device-ready`, then `docker exec <c> /opt/mdmtest/emu.sh qr /work/qr.png`.
+- Boot ahead, enrol later: `start` without `qr.png`, wait for `/tmp/device-ready`, then `docker exec <c> /opt/mdmtest/emu.sh enrol /work/qr.png` (exit 0 = PASS, `/tmp/enrolled`). One enrol per container.
 - Output: `work/out/` (`decoded.json`, `logcat.txt`, `screen-N.png`, `fail.png`).
 - Several devices: one container + `work` folder each (~4 GB RAM each).
 - Other containers: `--network <name>`, use their names in the QR. `10.0.2.2` = this container.
@@ -47,6 +48,7 @@ Releases follow SemVer: major = breaking run flags or env, minor = new features,
 | `e2e` (default) | scan, provision, assert Device Owner, finalize |
 | `start` | boot, reset, apply identity, wait for IMEI, keep running |
 | `qr <png> [scan]` | with `start` running (`docker exec <c> /opt/mdmtest/emu.sh qr /work/qr2.png`): put a QR on the camera, writes `/tmp/qr-loaded`; `scan` also decodes it |
+| `enrol <png>` | with `start` running: scan, provision, assert Device Owner, finalize, like `e2e` without a boot; writes `/tmp/enrolled`; on FAIL the emulator stays up |
 | `ids` | apply identity, print what Android reports |
 | `scan` | decode `qr.png` only (`work/out/camera-frame.png`, `work/out/scanner-screen.png`) |
 | `bake` | image preparation (build only) |
